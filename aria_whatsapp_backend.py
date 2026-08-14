@@ -797,7 +797,7 @@ async def process_inbound(body: dict):
 # ── Run ────────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("aria_whatsapp_backend:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("aria_whatsapp_backend:app", host="0.0.0.0", port=8000, reload=False)
 
 """
 ══════════════════════════════════════════════════════════════════════════════
