@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Talk to Aria — digiCloud Solutions AI Assistant</title>
+<style>
+/* ── Reset + Base ── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #F8FAFC; color: #1E293B; min-height: 100vh; display: flex; flex-direction: column; }
+
+/* ── Topbar ── */
+.topbar { background: #0A1628; padding: 10px 0; text-align: center; font-size: 12px; color: #94A3B8; }
+.topbar a { color: #60A5FA; text-decoration: none; }
+
+/* ── Nav ── */
+.nav { background: #0A1628; padding: 0 32px; display: flex; align-items: center; justify-content: space-between; height: 60px; position: sticky; top: 0; z-index: 100; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.nav-logo { display: flex; align-items: center; gap: 10px; text-decoration: none; }
+.nav-logo-icon { width: 36px; height: 36px; background: #0176D3; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 18px; }
+.nav-logo-text { color: #fff; font-size: 17px; font-weight: 700; }
+.nav-logo-sub { color: #60A5FA; font-size: 10px; font-weight: 500; }
+.nav-links { display: flex; gap: 24px; align-items: center; }
+.nav-links a { color: #94A3B8; font-size: 13px; text-decoration: none; transition: color .15s; }
+.nav-links a:hover { color: #fff; }
+.nav-cta { background: #0176D3; color: #fff !important; padding: 7px 16px; border-radius: 8px; font-weight: 600; transition: opacity .15s !important; }
+.nav-cta:hover { opacity: 0.9 !important; }
+
+/* ── Hero strip ── */
+.hero-strip { background: linear-gradient(90deg, #0A1628, #0D2244, #0F2E56); padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; }
+.hero-label { color: #60A5FA; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 4px; }
+.hero-title { color: #fff; font-size: 20px; font-weight: 800; }
+.hero-stats { display: flex; gap: 28px; }
+.hero-stat-num { color: #60A5FA; font-size: 20px; font-weight: 800; text-align: center; }
+.hero-stat-lbl { color: #94A3B8; font-size: 11px; text-align: center; }
+
+/* ── Three-column layout ── */
+.page-body { display: flex; gap: 18px; padding: 20px 24px; max-width: 1200px; margin: 0 auto; width: 100%; flex: 1; }
+
+/* ── Left Panel ── */
+.left-panel { width: 240px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px; }
+.panel-card { background: #fff; border-radius: 14px; border: 1px solid #E2E8F0; padding: 16px; }
+.panel-card-dark { background: #0A1628; border-radius: 14px; padding: 18px; color: #fff; }
+.panel-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #64748B; margin-bottom: 10px; }
+.panel-label-blue { color: #60A5FA; }
+.stat-row { display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,.06); border-radius: 8px; padding: 6px 10px; margin-bottom: 5px; }
+.stat-row-num { color: #60A5FA; font-size: 15px; font-weight: 700; }
+.stat-row-lbl { color: #94A3B8; font-size: 11px; }
+.award-row { display: flex; gap: 10px; margin-bottom: 10px; align-items: flex-start; }
+.award-icon { font-size: 20px; flex-shrink: 0; }
+.award-title { font-size: 12px; font-weight: 700; color: #0A1628; }
+.award-sub { font-size: 11px; color: #64748B; line-height: 1.4; }
+.client-tag { font-size: 10px; font-weight: 600; background: #F1F5F9; color: #475569; padding: 3px 8px; border-radius: 20px; display: inline-block; margin: 2px 2px 2px 0; }
+.contact-card { background: #EFF6FF; border-radius: 14px; padding: 14px 16px; border: 1px solid #BFDBFE; }
+.contact-line { font-size: 11px; color: #1E293B; margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
+.contact-email { font-size: 11px; color: #2563EB; margin-top: 6px; }
+
+/* ── Centre: Chat Window ── */
+.chat-window { flex: 1; display: flex; flex-direction: column; background: #fff; border-radius: 16px; border: 1px solid #E2E8F0; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,.06); min-width: 0; }
+.chat-header { background: #0A1628; padding: 14px 18px; display: flex; align-items: center; gap: 12px; }
+.chat-avatar { width: 40px; height: 40px; border-radius: 50%; background: #0176D3; display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0; }
+.chat-name { color: #fff; font-weight: 700; font-size: 15px; }
+.chat-status { display: flex; align-items: center; gap: 5px; margin-top: 2px; }
+.status-dot { width: 7px; height: 7px; background: #22C55E; border-radius: 50%; }
+.status-text { color: #22C55E; font-size: 11px; }
+.wa-btn { width: 38px; height: 38px; background: #25D366; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin-left: auto; flex-shrink: 0; text-decoration: none; transition: transform .15s; }
+.wa-btn:hover { transform: scale(1.08); }
+
+/* ── Messages ── */
+.messages { flex: 1; overflow-y: auto; padding: 16px 16px 8px; display: flex; flex-direction: column; gap: 12px; }
+.messages::-webkit-scrollbar { width: 4px; }
+.messages::-webkit-scrollbar-thumb { background: #E2E8F0; border-radius: 2px; }
+.msg-wrap { display: flex; flex-direction: column; }
+.msg-wrap.user { align-items: flex-end; }
+.msg-wrap.bot  { align-items: flex-start; }
+.bubble { max-width: 82%; padding: 10px 14px; font-size: 13.5px; line-height: 1.55; word-break: break-word; }
+.bubble.bot  { background: #F1F5F9; color: #1E293B; border-radius: 14px 14px 14px 3px; }
+.bubble.user { background: #0176D3; color: #fff; border-radius: 14px 14px 3px 14px; }
+.bubble strong { font-weight: 700; }
+.bubble a { color: inherit; }
+.msg-time { font-size: 10px; color: #94A3B8; margin-top: 3px; padding: 0 2px; }
+.suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; max-width: 90%; }
+.suggestion-btn { background: #fff; border: 1.5px solid #0176D3; color: #0176D3; border-radius: 20px; padding: 4px 12px; font-size: 12px; cursor: pointer; transition: all .15s; white-space: nowrap; }
+.suggestion-btn:hover { background: #0176D3; color: #fff; }
+
+/* ── Typing indicator ── */
+.typing { display: flex; align-items: center; }
+.typing-bubble { background: #F1F5F9; border-radius: 14px 14px 14px 3px; padding: 10px 14px; display: flex; gap: 5px; align-items: center; }
+.dot { width: 7px; height: 7px; background: #94A3B8; border-radius: 50%; animation: bounce .9s infinite alternate; }
+.dot:nth-child(2) { animation-delay: .15s; }
+.dot:nth-child(3) { animation-delay: .3s; }
+@keyframes bounce { from { transform: translateY(0); } to { transform: translateY(-5px); } }
+
+/* ── Contact form ── */
+.contact-form { background: #EFF6FF; border-radius: 14px; padding: 16px; border: 1px solid #BFDBFE; margin-top: 4px; }
+.contact-form-title { font-size: 13px; font-weight: 600; color: #1E40AF; margin-bottom: 12px; }
+.contact-input { display: block; width: 100%; margin-bottom: 8px; padding: 9px 12px; border-radius: 8px; border: 1.5px solid #BFDBFE; font-size: 13px; outline: none; font-family: inherit; background: #fff; transition: border-color .15s; }
+.contact-input:focus { border-color: #0176D3; }
+.contact-submit { background: #0176D3; color: #fff; border: none; border-radius: 8px; padding: 10px 20px; font-size: 13px; font-weight: 600; cursor: pointer; width: 100%; transition: opacity .15s; }
+.contact-submit:hover { opacity: .9; }
+.contact-success { background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 14px; padding: 14px 16px; color: #166534; font-size: 13px; font-weight: 600; }
+
+/* ── Input row ── */
+.input-row { padding: 10px 14px 14px; border-top: 1px solid #E2E8F0; background: #fff; }
+.input-form { display: flex; gap: 10px; align-items: flex-end; }
+.msg-input { flex: 1; border: 1.5px solid #E2E8F0; border-radius: 10px; padding: 9px 13px; font-size: 13.5px; resize: none; outline: none; font-family: inherit; line-height: 1.4; max-height: 96px; overflow-y: auto; transition: border-color .15s; }
+.msg-input:focus { border-color: #0176D3; }
+.msg-input::placeholder { color: #94A3B8; }
+.send-btn { width: 40px; height: 40px; background: #E2E8F0; border: none; border-radius: 10px; cursor: not-allowed; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background .15s; }
+.send-btn.active { background: #0176D3; cursor: pointer; }
+.send-btn.active:hover { opacity: .9; }
+.input-footer { text-align: center; font-size: 10px; color: #94A3B8; margin-top: 6px; }
+.input-footer a { color: #0176D3; text-decoration: none; }
+
+/* ── Right Panel ── */
+.right-panel { width: 220px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px; }
+.quick-btn { display: block; width: 100%; text-align: left; background: none; border: none; padding: 6px 0; font-size: 12px; color: #0176D3; cursor: pointer; border-bottom: 1px solid #F1F5F9; line-height: 1.4; font-family: inherit; }
+.quick-btn:hover { color: #0A1628; }
+.expertise-item { font-size: 11px; color: #334155; padding: 4px 0; border-bottom: 1px solid #F8FAFC; display: flex; align-items: center; gap: 7px; }
+.expertise-dot { width: 6px; height: 6px; background: #0176D3; border-radius: 50%; flex-shrink: 0; }
+.region-card { background: #0F766E; border-radius: 14px; padding: 14px 16px; color: #fff; }
+.region-label { font-size: 11px; font-weight: 600; color: #99F6E4; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; }
+.region-row { font-size: 12px; margin-bottom: 5px; display: flex; gap: 8px; }
+.region-note { font-size: 11px; color: #99F6E4; margin-top: 8px; }
+
+/* ── Footer ── */
+footer { background: #0A1628; padding: 20px 32px; display: flex; justify-content: space-between; align-items: center; margin-top: auto; }
+footer p { color: #64748B; font-size: 12px; }
+footer a { color: #60A5FA; text-decoration: none; }
+.footer-links { display: flex; gap: 16px; }
+.footer-links a { color: #64748B; font-size: 12px; text-decoration: none; }
+.footer-links a:hover { color: #94A3B8; }
+
+/* ── Responsive ── */
+@media (max-width: 900px) {
+  .left-panel, .right-panel { display: none; }
+  .page-body { padding: 12px; }
+  .hero-strip { flex-direction: column; gap: 12px; padding: 16px; }
+  .nav-links { display: none; }
+}
+</style>
+</head>
+<body>
+
+<!-- Topbar -->
+<div class="topbar">
+  Looking for Salesforce services? <a href="https://www.digicloudsolns.com/contact-us/">Contact us for a free consultation</a> &nbsp;|&nbsp; India: +91 8889123457 &nbsp;|&nbsp; ANZ: +61 452269106 &nbsp;|&nbsp; USA: +1-202 852 2571
+</div>
+
+<!-- Nav -->
+<nav class="nav">
+  <a href="https://www.digicloudsolns.com" class="nav-logo">
+    <div class="nav-logo-icon">☁</div>
+    <div>
+      <div class="nav-logo-text">digiCloud Solutions</div>
+      <div class="nav-logo-sub">Your Trusted Salesforce Partner</div>
+    </div>
+  </a>
+  <div class="nav-links">
+    <a href="https://www.digicloudsolns.com/salesforce-partner/">Company</a>
+    <a href="https://www.digicloudsolns.com/expertise/">Expertise</a>
+    <a href="#">Service Offering</a>
+    <a href="https://www.digicloudsolns.com/insights/">Insights</a>
+    <a href="https://www.digicloudsolns.com/contact-us/" class="nav-cta">Get a Quote</a>
+  </div>
+</nav>
+
+<!-- Hero Strip -->
+<div class="hero-strip">
+  <div>
+    <div class="hero-label">AI-Powered Sales Assistant</div>
+    <div class="hero-title">Chat with Aria — Ask Anything About digiCloud</div>
+  </div>
+  <div class="hero-stats">
+    <div><div class="hero-stat-num">500+</div><div class="hero-stat-lbl">Projects</div></div>
+    <div><div class="hero-stat-num">200+</div><div class="hero-stat-lbl">Clients</div></div>
+    <div><div class="hero-stat-num">10+</div><div class="hero-stat-lbl">Years</div></div>
+    <div><div class="hero-stat-num">50+</div><div class="hero-stat-lbl">Certifications</div></div>
+  </div>
+</div>
+
+<!-- Three-column body -->
+<div class="page-body">
+
+  <!-- LEFT PANEL -->
+  <div class="left-panel">
+    <div class="panel-card-dark">
+      <div class="panel-label panel-label-blue">Salesforce Partner</div>
+      <div style="font-size:22px;font-weight:800;margin-bottom:4px;">digiCloud<br>Solutions</div>
+      <div style="font-size:12px;color:#94A3B8;line-height:1.5;margin-bottom:14px;">Your Trusted Salesforce Implementation Partner</div>
+      <div class="stat-row"><span class="stat-row-lbl">Years Experience</span><span class="stat-row-num">10+</span></div>
+      <div class="stat-row"><span class="stat-row-lbl">Projects Delivered</span><span class="stat-row-num">500+</span></div>
+      <div class="stat-row"><span class="stat-row-lbl">Happy Clients</span><span class="stat-row-num">200+</span></div>
+      <div class="stat-row" style="margin-bottom:0"><span class="stat-row-lbl">SF Certifications</span><span class="stat-row-num">50+</span></div>
+    </div>
+
+    <div class="panel-card">
+      <div class="panel-label">Recognition</div>
+      <div class="award-row">
+        <div class="award-icon">🏆</div>
+        <div><div class="award-title">ET MSME Awards 2025</div><div class="award-sub">Fastest Growing Micro Business in India</div></div>
+      </div>
+      <div class="award-row" style="margin-bottom:0">
+        <div class="award-icon">🏅</div>
+        <div><div class="award-title">Big Impact 2025 — Pune</div><div class="award-sub">Excellence in IT/ITES Services as Salesforce Partner</div></div>
+      </div>
+    </div>
+
+    <div class="panel-card">
+      <div class="panel-label">Trusted By</div>
+      <div>
+        <span class="client-tag">TATA</span><span class="client-tag">Synechron</span><span class="client-tag">Cleartrip</span><span class="client-tag">Crompton</span><span class="client-tag">Sterling Wilson</span><span class="client-tag">Kalyani</span><span class="client-tag">Narang Group</span><span class="client-tag">Orange</span><span class="client-tag">Clearpack</span>
+      </div>
+    </div>
+
+    <div class="contact-card">
+      <div style="font-size:10px;font-weight:600;color:#1E40AF;text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px;">Reach Us Directly</div>
+      <div class="contact-line">🇮🇳 <span>+91 8889123457</span></div>
+      <div class="contact-line">🌏 <span>+61 452269106</span></div>
+      <div class="contact-line">🇺🇸 <span>+1-202 852 2571</span></div>
+      <div class="contact-email">sales@digicloudsolns.com</div>
+    </div>
+  </div>
+
+  <!-- CENTRE: CHAT WINDOW -->
+  <div class="chat-window" id="chat-window">
+    <!-- Header -->
+    <div class="chat-header">
+      <div class="chat-avatar">🤖</div>
+      <div style="flex:1">
+        <div class="chat-name">Aria</div>
+        <div class="chat-status">
+          <span class="status-dot"></span>
+          <span class="status-text">Online — digiCloud AI Assistant</span>
+        </div>
+      </div>
+      <a href="https://wa.me/918889123457?text=Hi!%20I%20was%20chatting%20with%20Aria%20on%20your%20website%20and%20would%20like%20to%20continue%20on%20WhatsApp." target="_blank" rel="noopener" class="wa-btn" title="Continue on WhatsApp">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="#fff">
+          <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
+        </svg>
+      </a>
+    </div>
+
+    <!-- Messages -->
+    <div class="messages" id="messages">
+      <!-- Initial message injected by JS -->
+    </div>
+
+    <!-- Contact form (hidden by default) -->
+    <div class="contact-form" id="contact-form" style="display:none;margin:0 14px 12px;">
+      <div class="contact-form-title">Share your details — our team will reach out within 1 business day</div>
+      <input class="contact-input" id="cf-name" type="text" placeholder="Your name *" />
+      <input class="contact-input" id="cf-phone" type="tel" placeholder="Phone number" />
+      <input class="contact-input" id="cf-email" type="email" placeholder="Email address" />
+      <button class="contact-submit" onclick="submitContact()">Request Callback →</button>
+    </div>
+
+    <!-- Input -->
+    <div class="input-row">
+      <div class="input-form">
+        <textarea class="msg-input" id="msg-input" placeholder="Ask me anything about digiCloud..." rows="1" oninput="autoResize(this); toggleSend();" onkeydown="handleKey(event)"></textarea>
+        <button class="send-btn" id="send-btn" onclick="sendMessage()" disabled>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" id="send-icon">
+            <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+          </svg>
+        </button>
+      </div>
+      <div class="input-footer">Aria · digiCloud AI Assistant · <a href="https://www.digicloudsolns.com">digicloudsolns.com</a></div>
+    </div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div class="right-panel">
+    <div class="panel-card">
+      <div class="panel-label">Quick Questions</div>
+      <button class="quick-btn" onclick="sendMessage('What services do you offer?')">→ What services do you offer?</button>
+      <button class="quick-btn" onclick="sendMessage('Tell me about Agentforce')">→ Tell me about Agentforce</button>
+      <button class="quick-btn" onclick="sendMessage('Which industries do you serve?')">→ Which industries do you serve?</button>
+      <button class="quick-btn" onclick="sendMessage('How long does implementation take?')">→ How long does implementation take?</button>
+      <button class="quick-btn" onclick="sendMessage('Tell me about your clients')">→ Client success stories</button>
+      <button class="quick-btn" onclick="sendMessage('What regions do you cover?')">→ What regions do you cover?</button>
+      <button class="quick-btn" onclick="sendMessage('How does pricing work?')">→ Pricing and licensing</button>
+      <button class="quick-btn" onclick="sendMessage('I want to speak to someone')">→ Speak to a consultant</button>
+    </div>
+
+    <div class="panel-card">
+      <div class="panel-label">Our Expertise</div>
+      <div class="expertise-item"><span class="expertise-dot"></span>Sales Cloud</div>
+      <div class="expertise-item"><span class="expertise-dot"></span>Service Cloud</div>
+      <div class="expertise-item"><span class="expertise-dot"></span>Marketing Cloud</div>
+      <div class="expertise-item"><span class="expertise-dot"></span>Agentforce / AI</div>
+      <div class="expertise-item"><span class="expertise-dot"></span>MuleSoft Integration</div>
+      <div class="expertise-item"><span class="expertise-dot"></span>Health Cloud</div>
+      <div class="expertise-item"><span class="expertise-dot"></span>Manufacturing Cloud</div>
+      <div class="expertise-item"><span class="expertise-dot"></span>Experience Cloud</div>
+      <div class="expertise-item"><span class="expertise-dot"></span>Tableau Analytics</div>
+    </div>
+
+    <div class="region-card">
+      <div class="region-label">Global Presence</div>
+      <div class="region-row"><span>🇮🇳</span><span>India — HQ Pune</span></div>
+      <div class="region-row"><span>🌏</span><span>Australia & NZ</span></div>
+      <div class="region-row"><span>🇺🇸</span><span>United States</span></div>
+      <div class="region-note">Remote delivery worldwide</div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Footer -->
+<footer>
+  <p>&copy; 2025 digiCloud Solutions · Pune, India · <a href="https://www.digicloudsolns.com/privacy-policy/">Privacy Policy</a></p>
+  <div class="footer-links">
+    <a href="https://www.digicloudsolns.com/contact-us/">Contact Us</a>
+    <a href="https://www.digicloudsolns.com/careers/">Careers</a>
+    <a href="https://www.digicloudsolns.com/insights/">Insights</a>
+    <a href="https://www.linkedin.com/company/digicloud-solutions-global/" target="_blank">LinkedIn</a>
+  </div>
+</footer>
+
+<!-- ══════════════════════════════════════════════════════════════════════════
+  ARIA AI AGENT — JavaScript
+  Replace getAriaResponse() with an API call to your OpenAI/backend when
+  you deploy with a real backend. The function signature stays identical.
+══════════════════════════════════════════════════════════════════════════ -->
+<script>
+// ── Knowledge Base (sourced from www.digicloudsolns.com) ────────────────────
+const KB = {
+  company: "digiCloud Solutions — Trusted Salesforce Partner. 10+ years. HQ Pune, India. Also ANZ (+61 452269106) and USA (+1-202 852 2571). Email: sales@digicloudsolns.com.",
+  services: { consulting: "Strategic Salesforce advisory and roadmap planning.", implementation: "End-to-end Salesforce implementation, go-live in 3–4 weeks.", integration: "Salesforce integration via MuleSoft, Jitterbit, REST, SOAP, custom connectors.", managed_services: "24x7 Salesforce administration, support, and enhancements.", app_development: "Custom apps and AppExchange solutions.", training: "Salesforce training and change management." },
+  clouds: ["Sales Cloud","Service Cloud","Experience Cloud","Marketing Cloud","Financial Services Cloud","Education Cloud","Manufacturing Cloud","Automotive Cloud","Consumer Goods Cloud","Health Cloud","Agentforce","Tableau","MuleSoft"],
+  industries: ["Financial Services","Manufacturing","Automotive","Consumer Goods & Retail","Healthcare & Medical Devices","Real Estate & Construction","Travel & Hospitality","Logistics & Transportation"],
+  clients: ["TATA","Synechron","Sterling Wilson","Cleartrip","Crompton","Kalyani","Narang Group","Orange","Clearpack Group","Contrinex","Praxis","Cubix","Inari"],
+  regions: "India (Pune HQ), Australia & New Zealand (+61 452269106), United States (+1-202 852 2571). Remote delivery worldwide.",
+  awards: "ET MSME Awards 2025 (Fastest Growing Micro Business in India) | Big Impact 2025 Award Pune (Excellence in IT/ITES Services as Salesforce Partner).",
+  differentiators: "10+ years Salesforce focus | 500+ projects | Daily implementation communication | Quick 3-4 week go-live | No false promises | 50+ certifications | Long-term client relationships",
+  testimonials: [
+    "We evaluated 7+ agencies. digiCloud's approach generated immediate confidence. Daily communication during implementation and training made this a success. — Marketing Head",
+    "Professional execution, on-time delivery, proactive communication made this one of our most successful projects. — CEO",
+    "digiCloud's technical competence solved integration problems when no solution was in sight — turning the situation in just a few days. — Business Head"
+  ]
+};
+
+// ── Rules-based AI response engine ─────────────────────────────────────────
+// To use a real LLM, replace this function with:
+// async function getAriaResponse(msg, history) {
+//   const res = await fetch('/api/aria/chat', {
+//     method: 'POST', headers: {'Content-Type':'application/json'},
+//     body: JSON.stringify({ message: msg, history })
+//   });
+//   return res.json(); // { text, suggestions, escalate }
+// }
+
+async function getAriaResponse(msg, history) {
+try {
+  const SESSION_ID =
+    sessionStorage.getItem("aria_sid") ||
+    Math.random().toString(36).slice(2);
+
+  sessionStorage.setItem("aria_sid", SESSION_ID);
+
+  const res = await fetch("http://127.0.0.1:8000/api/v1/chat", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": "dev-key"
+    },
+    body: JSON.stringify({
+      session_id: SESSION_ID,
+      message: msg,
+      channel: "web",
+      history: history.slice(-10)
+    })
+  });
+
+  const data = await res.json();
+
+  return {
+    text: data.reply,
+    suggestions: data.suggestions || []
+  };
+  } catch (error) {
+  
+}
+}
+
+// function getAriaResponse(msg, history) {
+//   const q = msg.toLowerCase().trim();
+
+//   const resp = (text, suggestions = [], escalate = false) => ({ text, suggestions, escalate });
+
+//   if (/^(hi|hello|hey|namaste|good\s*(morning|afternoon|evening))/.test(q))
+//     return resp("Hi! Great to connect. I'm Aria — digiCloud's AI assistant.\n\nAsk me anything about our Salesforce services, implementation timelines, client case studies, or how we can help your business.", ["What services do you offer?","Tell me about your clients","How long does implementation take?"]);
+
+//   if (/speak|talk|call|human|person|team|consultant|reach|contact|meeting/.test(q))
+//     return resp("Of course! Here's how to reach our team directly:\n\n📞 <strong>India:</strong> +91 8889123457\n📞 <strong>ANZ:</strong> +61 452269106\n📞 <strong>USA:</strong> +1-202 852 2571\n✉️ <strong>Email:</strong> sales@digicloudsolns.com\n\nOr share your name and number below and a consultant will call you within <strong>one business day</strong>.", ["Share my contact details","Book a free consultation"], true);
+
+//   if (/my name is|call me|contact is|number is|you can reach me/.test(q))
+//     return resp("Thank you for sharing your details! I've noted them and a Salesforce consultant from digiCloud will reach out to you within <strong>one business day</strong>.\n\nAnything else I can help with in the meantime?", ["Tell me about implementation","What Salesforce clouds do you offer?"]);
+
+//   if (/service|offer|what do|help with|provide|speciali|do you do/.test(q))
+//     return resp("digiCloud offers a complete Salesforce service portfolio:\n\n🔵 <strong>Consulting</strong> — Strategy, roadmap, KPI design\n🔵 <strong>Implementation</strong> — Go-live in 3–4 weeks\n🔵 <strong>Integration</strong> — MuleSoft, REST, SAP, ERP connectors\n🔵 <strong>Managed Services</strong> — 24x7 ongoing support\n🔵 <strong>App Development</strong> — Custom + AppExchange\n🔵 <strong>Training</strong> — User adoption and admin training\n\n500+ projects delivered over 10+ years. Which area is relevant for you?", ["Tell me about implementation","Integration services","Managed services"]);
+
+//   if (/implement|deploy|go.live|rollout|setup|install|how long/.test(q))
+//     return resp("Our implementation process is built for speed and quality:\n\n⏱ <strong>Standard go-live: 3–4 weeks</strong>\n📋 Discovery phase to understand your processes\n🔧 Certified architects design the solution first\n📢 Daily communication throughout — no surprises\n🎓 Training and change management included\n\nFor complex multi-cloud enterprise deployments, we scope timelines after discovery. Want to discuss your project?", ["I want a consultation","What's included?","Tell me about integration"]);
+
+//   if (/integrat|mulesoft|jitterbit|erp|sap|oracle|api|connect|third.party/.test(q))
+//     return resp("Integration is one of our core strengths:\n\n🔗 <strong>ERP:</strong> SAP, Oracle, Microsoft Dynamics\n🔗 <strong>Middleware:</strong> MuleSoft, Jitterbit, Vercato\n🔗 <strong>Protocols:</strong> REST API, SOAP, custom connectors\n🔗 <strong>Other:</strong> Payment gateways, marketing platforms, legacy systems\n\nClients often come to us specifically for complex integration challenges. What system are you looking to connect?", ["SAP integration","MuleSoft specifically","Custom connector"]);
+
+//   if (/industr|sector|vertical|manufactur|financial|health|automotive|retail|real estate|travel|logistics/.test(q))
+//     return resp("We serve clients across <strong>8 core industries:</strong>\n\n🏭 Manufacturing\n🚗 Automotive\n🏦 Financial Services\n🛒 Consumer Goods & Retail\n🏥 Healthcare & Medical Devices\n🏠 Real Estate & Construction\n✈️ Travel & Hospitality\n🚛 Logistics & Transportation\n\nEach has specific Salesforce cloud products — our team has hands-on experience in all of them. Which industry are you in?", ["Manufacturing use case","Financial services","Healthcare"]);
+
+//   if (/client|customer|case|portfolio|reference|who have you|worked with/.test(q))
+//     return resp("We've served 200+ clients, including:\n\n<strong>TATA • Synechron • Sterling Wilson • Cleartrip • Crompton • Kalyani • Narang Group • Orange • Clearpack Group</strong> and many more.\n\nWhat our clients say:\n\n<em>\"We evaluated 7+ agencies. digiCloud's approach generated immediate confidence.\"</em> — Marketing Head\n\n<em>\"On-time delivery and proactive communication made this one of our best projects.\"</em> — CEO\n\nWould you like a reference call or industry-specific case study?", ["I'd like a reference call","Show me a case study","Get started"]);
+
+//   if (/where|locat|region|country|india|australia|usa|global|pune/.test(q))
+//     return resp("digiCloud operates globally:\n\n🇮🇳 <strong>India</strong> — HQ Pune, Maharashtra (pan-India delivery)\n📞 +91 8889123457\n\n🌏 <strong>Australia & New Zealand</strong>\n📞 +61 452269106\n\n🇺🇸 <strong>United States</strong>\n📞 +1-202 852 2571\n\nWe serve clients worldwide through on-site and remote delivery. Where are you based?", ["We're in India","Australia/NZ","US-based"]);
+
+//   if (/agentforce|ai|artificial intelligence|agent|chatbot|automation|autonomous/.test(q))
+//     return resp("Agentforce is one of our fastest-growing practice areas!\n\n🤖 <strong>Agentforce</strong> is Salesforce's platform for building autonomous AI agents — handling customer service, sales follow-up, and operations without human intervention.\n\ndigiCloud implements Agentforce for:\n• Automated customer service resolution\n• Sales qualification and follow-up\n• Field service dispatch\n• Internal knowledge management\n\nWe can demo Agentforce live. Interested?", ["See Agentforce demo","What's the implementation cost?","Book a consultation"]);
+
+//   if (/price|cost|pricing|licen|budget|how much|fee|rate|quote/.test(q))
+//     return resp("Salesforce licensing depends on cloud products and user count. General guidance:\n\n💼 <strong>Sales Cloud Enterprise</strong> — ~$165/user/month\n🎧 <strong>Service Cloud Enterprise</strong> — ~$165/user/month\n⚡ <strong>Lightning Platform</strong> — ~$25/user/month\n🤖 <strong>Agentforce</strong> — Flex Credits ($0.10/action)\n📊 <strong>Tableau</strong> — Varies by edition\n\nWe also help optimise existing licences if you feel over-licensed. Implementation fees are scoped per project.\n\nWant a custom quote from our licensing team?", ["Get a custom quote","Talk to licensing team","Tell me about implementation costs"]);
+
+//   if (/managed|support|maintenance|ongoing|24x7|after go.live|post/.test(q))
+//     return resp("Our <strong>Managed Services</strong> provide flexible post-implementation support:\n\n✓ Salesforce administration\n✓ Enhancements and new feature deployment\n✓ 24x7 monitoring and incident resolution\n✓ Regular health checks and optimisation\n✓ Security reviews\n\nMonthly retainer models — from part-time admin support to a fully dedicated team. Many clients stay with us for 5+ years after implementation.\n\nWhat level of support are you looking for?", ["Tell me about retainer plans","I need 24x7 support","How do I switch partners?"]);
+
+//   if (/award|recogni|et msme|big impact|fastest growing/.test(q))
+//     return resp("We're proud of two major 2025 recognitions:\n\n🏆 <strong>ET MSME Awards 2025</strong> — Fastest Growing Micro Business in India\n\n🏅 <strong>Big Impact 2025 Award — Pune</strong> — Excellence in IT/ITES Services as a Salesforce Consulting Partner\n\nThese reflect our team's dedication and our vision to build future-ready businesses for our clients.", ["Impressive! Tell me more","How can you help my business?","Let's talk"]);
+
+//   if (/certif|team|expert|architect|developer|qualified|who are you/.test(q))
+//     return resp("Our team is our biggest asset:\n\n🏅 <strong>50+ Salesforce Certifications</strong> including:\n• Certified Administrators\n• Platform Developers (PD1 & PD2)\n• Solution and Technical Architects\n• Cloud Specialists (Sales, Service, Marketing, Health, etc.)\n\nEvery project is led by a certified Solution Architect with a dedicated developer and QA engineer.\n\nWant to speak with one of our architects?", ["Connect me with an architect","Start a project","See client references"]);
+
+//   if (/why|versus|compare|other|better|choose digicloud/.test(q))
+//     return resp("Here's what sets digiCloud apart:\n\n✅ <strong>Award-winning</strong> — ET MSME 2025 Fastest Growing Micro Business\n✅ <strong>10+ years</strong> Salesforce-only focus\n✅ <strong>No false promises</strong> — we only commit to what we can deliver\n✅ <strong>Daily communication</strong> during implementation\n✅ <strong>Quick 3-4 week go-live</strong> for standard projects\n✅ <strong>Long-term relationships</strong> — 5+ year client partnerships\n✅ <strong>Non-billable problem solving</strong> when needed\n\nThe best way to experience the difference is a discovery call.", ["Yes, arrange a call","I want client references","Tell me more"]);
+
+//   if (/whatsapp|wa number|chat/.test(q) && !/salesforce/.test(q))
+//     return resp("You can continue this conversation on WhatsApp! Click the green WhatsApp icon in the chat header.\n\nOr message us directly: <strong>+91 8889123457</strong>\n\nOur team responds within 2 hours during business hours (IST).", ["Start WhatsApp chat","What are your hours?","I prefer email"]);
+
+//   // Fallback — escalate
+//   return resp("That's a great question and I want to make sure you get an expert answer rather than a general one.\n\n📞 The best next step is a quick call with one of our Salesforce consultants.\n\n<strong>Would you like someone from our team to reach out?</strong> Share your name and number below and a consultant will call you within one business day.", ["Yes, have someone call me","Share my contact details"], true);
+// }
+
+// ── State ───────────────────────────────────────────────────────────────────
+let history = [];
+let contactFormVisible = false;
+let isTyping = false;
+
+// ── Init ─────────────────────────────────────────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  addBotMessage(
+    "Welcome to digiCloud Solutions! 👋\n\nI'm <strong>Aria</strong>, your AI assistant. Ask me anything about our Salesforce services, implementation timelines, client success stories, integrations, pricing, or how we can help your business.",
+    ["What services do you offer?","Which industries do you serve?","Tell me about your clients","I want to speak to someone"]
+  );
+});
+
+// ── Add messages ─────────────────────────────────────────────────────────────
+function addBotMessage(text, suggestions = [], showContactForm = false) {
+  const msgs = document.getElementById('messages');
+  const wrap = document.createElement('div');
+  wrap.className = 'msg-wrap bot';
+  const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  wrap.innerHTML = `
+    <div class="bubble bot">${text.replace(/\n/g,'<br>')}</div>
+    <span class="msg-time">${time}</span>
+    ${suggestions.length ? `<div class="suggestions">${suggestions.map(s => `<button class="suggestion-btn" onclick="sendMessage('${s.replace(/'/g,"&#39;")}')">${s}</button>`).join('')}</div>` : ''}
+  `;
+  msgs.appendChild(wrap);
+  scrollBottom();
+  if (showContactForm) showContactFormFn();
+}
+
+function addUserMessage(text) {
+  const msgs = document.getElementById('messages');
+  const wrap = document.createElement('div');
+  wrap.className = 'msg-wrap user';
+  const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  wrap.innerHTML = `<div class="bubble user">${escapeHtml(text)}</div><span class="msg-time">${time}</span>`;
+  msgs.appendChild(wrap);
+  scrollBottom();
+}
+
+function showTyping() {
+  const msgs = document.getElementById('messages');
+  const t = document.createElement('div');
+  t.className = 'typing'; t.id = 'typing-ind';
+  t.innerHTML = '<div class="typing-bubble"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>';
+  msgs.appendChild(t);
+  scrollBottom();
+}
+
+function removeTyping() {
+  const t = document.getElementById('typing-ind');
+  if (t) t.remove();
+}
+
+// ── Send message ─────────────────────────────────────────────────────────────
+function sendMessage(text) {
+  const input = document.getElementById('msg-input');
+  const msg = text || input.value.trim();
+  if (!msg || isTyping) return;
+
+  addUserMessage(msg);
+  input.value = '';
+  input.style.height = 'auto';
+  toggleSend();
+  isTyping = true;
+  showTyping();
+  history.push({ role: 'user', content: msg });
+
+  setTimeout(async() => {
+    try{
+    const response = await getAriaResponse(msg, history);
+
+    removeTyping();
+    isTyping = false;
+
+    addBotMessage(response.text, response.suggestions || [], response.escalate || false);
+
+    history.push({ 
+      role: 'assistant',
+       content: response.text 
+    });
+    }catch(err){
+  console.error('Aria API error:', error);
+
+  removeTyping();
+  isTyping = false;
+
+  addBotMessage(
+    "I'm sorry, I couldn't connect to Aria right now. Please try again.",
+    []
+  );
+    }
+  }, 800 + Math.random() * 600);
+
+}
+
+// ── Contact form ─────────────────────────────────────────────────────────────
+function showContactFormFn() {
+  const form = document.getElementById('contact-form');
+  if (!contactFormVisible) { form.style.display = 'block'; contactFormVisible = true; scrollBottom(); }
+}
+
+function submitContact() {
+  const name = document.getElementById('cf-name').value.trim();
+  const phone = document.getElementById('cf-phone').value.trim();
+  const email = document.getElementById('cf-email').value.trim();
+  if (!name || (!phone && !email)) { alert('Please provide your name and at least a phone number or email.'); return; }
+
+  // In production: POST to your backend here
+  // fetch('/api/aria/lead', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name,phone,email}) });
+  console.log('Lead captured:', { name, phone, email });
+
+  const form = document.getElementById('contact-form');
+  form.innerHTML = `<div class="contact-success">✓ Thank you, ${escapeHtml(name)}! A consultant will reach out to you ${phone ? 'at ' + escapeHtml(phone) : 'at ' + escapeHtml(email)} within one business day.</div>`;
+  addBotMessage(`Thank you <strong>${escapeHtml(name)}</strong>! Your details have been passed to our team. A Salesforce consultant will reach out within <strong>one business day</strong>.\n\nIs there anything else I can help you with?`, ["Tell me about Agentforce","Which industries do you serve?"]);
+}
+
+// ── Utilities ─────────────────────────────────────────────────────────────────
+function handleKey(e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }
+
+function autoResize(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 96) + 'px';
+}
+
+function toggleSend() {
+  const input = document.getElementById('msg-input');
+  const btn = document.getElementById('send-btn');
+  const icon = document.getElementById('send-icon');
+  const hasText = input.value.trim().length > 0;
+  btn.disabled = !hasText;
+  btn.className = 'send-btn' + (hasText ? ' active' : '');
+  icon.setAttribute('stroke', hasText ? '#fff' : '#94A3B8');
+}
+
+function scrollBottom() {
+  const msgs = document.getElementById('messages');
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function escapeHtml(t) {
+  return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+</script>
+
+</body>
+</html>
