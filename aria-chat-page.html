@@ -730,6 +730,7 @@ async function getAriaResponse(msg, history) {
 // ── State ───────────────────────────────────────────────────────────────────
 let history = [];
 let contactFormVisible = false;
+let leadSubmitted = false;   // true once details are actually sent
 let isTyping = false;
 
 // ── Init ─────────────────────────────────────────────────────────────────────
@@ -782,7 +783,10 @@ function addBotMessage(text, suggestions, showContactForm) {
 
   msgs.appendChild(wrap);
   scrollBottom();
+  // The form belongs to the current turn only: shown when this reply asks
+  // for contact details, hidden otherwise.
   if (showContactForm) showContactFormFn();
+  else hideContactFormFn();
 }
 
 function addUserMessage(text) {
@@ -895,6 +899,28 @@ function showContactFormFn() {
   if (form && !contactFormVisible) { form.style.display = 'block'; contactFormVisible = true; scrollBottom(); }
 }
 
+// The form sits outside the message list, so it is not anchored to the reply
+// that opened it. Without this it stays on screen under every later answer -
+// a customer who asks a normal question after escalating still sees a callback
+// form pinned beneath the reply.
+//
+// After a submission the green confirmation gets exactly one turn of grace, so
+// it is not yanked away by its own thank-you message. The turn after that it
+// clears like anything else - the customer has read it, and a permanent
+// "thank you" panel pinned above the input is just clutter.
+function hideContactFormFn() {
+  const form = document.getElementById('contact-form');
+  if (!form || !contactFormVisible) return;
+
+  if (leadSubmitted) {
+    leadSubmitted = false;   // spend the grace turn, clear on the next one
+    return;
+  }
+
+  form.style.display = 'none';
+  contactFormVisible = false;
+}
+
 // Shared confirmation copy, so the form and the typed-in-chat path agree.
 const LEAD_THANKS_HTML =
   "Thank you for sharing your details! I've noted them and a Salesforce " +
@@ -942,6 +968,8 @@ async function submitContact() {
     return;
   }
 
+  // Set before the message below, whose hide-check consults this flag.
+  leadSubmitted = true;
   form.innerHTML =
     '<div class="contact-success">✓ Thank you, ' + escapeHtml(name) +
     '! A consultant will reach out to you ' +
