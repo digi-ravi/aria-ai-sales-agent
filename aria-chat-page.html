@@ -98,6 +98,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 .contact-submit { background: #0176D3; color: #fff; border: none; border-radius: 8px; padding: 10px 20px; font-size: 13px; font-weight: 600; cursor: pointer; width: 100%; transition: opacity .15s; }
 .contact-submit:hover { opacity: .9; }
 .contact-success { background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 14px; padding: 14px 16px; color: #166534; font-size: 13px; font-weight: 600; }
+.contact-error { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 9px 12px; color: #B91C1C; font-size: 12px; margin-bottom: 8px; line-height: 1.45; }
 
 /* ── Input row ── */
 .input-row { padding: 10px 14px 14px; border-top: 1px solid #E2E8F0; background: #fff; }
@@ -251,14 +252,14 @@ footer a { color: #60A5FA; text-decoration: none; }
       <input class="contact-input" id="cf-name" type="text" placeholder="Your name *" />
       <input class="contact-input" id="cf-phone" type="tel" placeholder="Phone number" />
       <input class="contact-input" id="cf-email" type="email" placeholder="Email address" />
-      <button class="contact-submit" onclick="submitContact()">Request Callback →</button>
+      <button class="contact-submit" type="button" onclick="submitLead()">Request Callback →</button>
     </div>
 
     <!-- Input -->
     <div class="input-row">
       <div class="input-form">
         <textarea class="msg-input" id="msg-input" placeholder="Ask me anything about digiCloud..." rows="1" oninput="autoResize(this); toggleSend();" onkeydown="handleKey(event)"></textarea>
-        <button class="send-btn" id="send-btn" onclick="sendMessage()" disabled>
+        <button class="send-btn" id="send-btn" type="button" onclick="send()" disabled>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" id="send-icon">
             <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
           </svg>
@@ -272,14 +273,14 @@ footer a { color: #60A5FA; text-decoration: none; }
   <div class="right-panel">
     <div class="panel-card">
       <div class="panel-label">Quick Questions</div>
-      <button class="quick-btn" onclick="sendMessage('What services do you offer?')">→ What services do you offer?</button>
-      <button class="quick-btn" onclick="sendMessage('Tell me about Agentforce')">→ Tell me about Agentforce</button>
-      <button class="quick-btn" onclick="sendMessage('Which industries do you serve?')">→ Which industries do you serve?</button>
-      <button class="quick-btn" onclick="sendMessage('How long does implementation take?')">→ How long does implementation take?</button>
-      <button class="quick-btn" onclick="sendMessage('Tell me about your clients')">→ Client success stories</button>
-      <button class="quick-btn" onclick="sendMessage('What regions do you cover?')">→ What regions do you cover?</button>
-      <button class="quick-btn" onclick="sendMessage('How does pricing work?')">→ Pricing and licensing</button>
-      <button class="quick-btn" onclick="sendMessage('I want to speak to someone')">→ Speak to a consultant</button>
+      <button class="quick-btn" type="button" onclick="send('What services do you offer?')">→ What services do you offer?</button>
+      <button class="quick-btn" type="button" onclick="send('Tell me about Agentforce')">→ Tell me about Agentforce</button>
+      <button class="quick-btn" type="button" onclick="send('Which industries do you serve?')">→ Which industries do you serve?</button>
+      <button class="quick-btn" type="button" onclick="send('How long does implementation take?')">→ How long does implementation take?</button>
+      <button class="quick-btn" type="button" onclick="send('Tell me about your clients')">→ Client success stories</button>
+      <button class="quick-btn" type="button" onclick="send('What regions do you cover?')">→ What regions do you cover?</button>
+      <button class="quick-btn" type="button" onclick="send('How does pricing work?')">→ Pricing and licensing</button>
+      <button class="quick-btn" type="button" onclick="send('I want to speak to someone')">→ Speak to a consultant</button>
     </div>
 
     <div class="panel-card">
@@ -350,37 +351,323 @@ const KB = {
 //   return res.json(); // { text, suggestions, escalate }
 // }
 
-async function getAriaResponse(msg, history) {
-try {
-  const SESSION_ID =
-    sessionStorage.getItem("aria_sid") ||
-    Math.random().toString(36).slice(2);
+// ── Backend configuration ───────────────────────────────────────────────────
+const ARIA_API = {
+  // ── Environment: move the comment to switch. Empty string = same-origin. ──
+  // baseUrl: 'https://aria.digicloudsolns.com',   // WordPress / staging
+  // baseUrl: 'http://localhost:8000',                // Local development
+  baseUrl: '',                                  // Production (served with the API)
 
-  sessionStorage.setItem("aria_sid", SESSION_ID);
+  endpoint: '/api/v1/chat',       // chat turns
+  leadEndpoint: '/api/v1/lead',   // contact-form submissions
+  apiKey: 'dev-key',
+  timeoutMs: 20000,           // hard ceiling per attempt
+  retries: 1,                 // one retry, only for transient failures
+  retryDelayMs: 1200,
+  historyTurns: 10
+};
 
-  const res = await fetch("/api/v1/chat", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-API-Key": "dev-key"
-    },
-    body: JSON.stringify({
-      session_id: SESSION_ID,
-      message: msg,
-      channel: "web",
-      history: history.slice(-10)
-    })
-  });
+// Contact details are the safe answer whenever the backend cannot be reached.
+const FALLBACK_CONTACT =
+  "I'm having trouble reaching my knowledge service right now, so I don't want to guess at an answer.\n\n" +
+  "You can reach our team directly:\n" +
+  "<strong>India:</strong> +91 8889123457\n" +
+  "<strong>ANZ:</strong> +61 452269106\n" +
+  "<strong>USA:</strong> +1-202 852 2571\n" +
+  "<strong>Email:</strong> sales@digicloudsolns.com";
 
-  const data = await res.json();
+// Retrying is handled specially in sendMessage: it resends the last question
+// rather than sending this label as a new message.
+const RETRY_LABEL = 'Try that again';
+const FALLBACK_SUGGESTIONS = [RETRY_LABEL, 'Share my contact details'];
+
+// Last question the user asked, so a retry has something to resend.
+let lastUserMessage = null;
+
+// ── Session id ──────────────────────────────────────────────────────────────
+// sessionStorage throws in some privacy modes and in sandboxed frames, so every
+// access is guarded and falls back to an in-memory id for the life of the page.
+let _memorySessionId = null;
+
+function newSessionId() {
+  if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+    return window.crypto.randomUUID();
+  }
+  return 'sid-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+function getSessionId() {
+  try {
+    let id = sessionStorage.getItem('aria_sid');
+    if (!id) {
+      id = newSessionId();
+      sessionStorage.setItem('aria_sid', id);
+    }
+    return id;
+  } catch (e) {
+    if (!_memorySessionId) _memorySessionId = newSessionId();
+    return _memorySessionId;
+  }
+}
+
+// ── Error types ─────────────────────────────────────────────────────────────
+// `retryable` drives the retry loop; `userMessage`, when set, is shown verbatim
+// instead of the generic contact fallback.
+class AriaApiError extends Error {
+  constructor(message, { status = null, retryable = false, userMessage = null } = {}) {
+    super(message);
+    this.name = 'AriaApiError';
+    this.status = status;
+    this.retryable = retryable;
+    this.userMessage = userMessage;
+  }
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// ── Single request attempt ──────────────────────────────────────────────────
+async function requestAria(msg, history, signal) {
+  let res;
+  try {
+    res = await fetch(ARIA_API.baseUrl + ARIA_API.endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-API-Key': ARIA_API.apiKey
+      },
+      body: JSON.stringify({
+        session_id: getSessionId(),
+        message: msg,
+        channel: 'web',
+        history: history.slice(-ARIA_API.historyTurns)
+      }),
+      signal
+    });
+  } catch (e) {
+    // Network-level failure: offline, DNS, CORS, connection refused, or abort.
+    if (e && e.name === 'AbortError') {
+      throw new AriaApiError('Request timed out', { retryable: true });
+    }
+    throw new AriaApiError('Network request failed: ' + (e && e.message), { retryable: true });
+  }
+
+  if (!res.ok) {
+    // 5xx and 429 are transient and worth a retry; 4xx is a client fault and is not.
+    const retryable = res.status >= 500 || res.status === 429;
+    throw new AriaApiError('Backend returned HTTP ' + res.status, {
+      status: res.status,
+      retryable,
+      userMessage: res.status === 429
+        ? "We're getting a lot of questions at the moment. Give me a few seconds and try again."
+        : null
+    });
+  }
+
+  let data;
+  try {
+    data = await res.json();
+  } catch (e) {
+    throw new AriaApiError('Response was not valid JSON', { status: res.status, retryable: false });
+  }
+
+  if (!data || typeof data !== 'object') {
+    throw new AriaApiError('Response payload was not an object', { retryable: false });
+  }
+
+  // The backend degrades to a canned reply when an AI key is missing, so an
+  // empty reply means something is genuinely wrong rather than merely unconfigured.
+  const text = typeof data.reply === 'string' ? data.reply.trim() : '';
+  if (!text) {
+    throw new AriaApiError('Response contained no reply text', { retryable: false });
+  }
+
+  // The backend owns this decision and normally sends both fields. The client
+  // fallbacks below only cover an older backend that omits them, so the widget
+  // still behaves correctly against a version that predates this change.
+  const suggestions = Array.isArray(data.suggestions)
+    ? data.suggestions.filter(s => typeof s === 'string' && s.trim()).slice(0, 4)
+    : [];
+  const hasEscalate = typeof data.escalate === 'boolean';
+  const escalate = hasEscalate ? data.escalate : looksLikeEscalation(text);
 
   return {
-    text: data.reply,
-    suggestions: data.suggestions || []
+    text,
+    suggestions: suggestions.length ? suggestions : defaultSuggestions(escalate),
+    escalate
   };
-  } catch (error) {
-  
 }
+
+// ── Client-side escalation intercept ────────────────────────────────────────
+// A clear request to speak to a person is answered here, without calling the
+// backend: the answer is fixed contact information, so a model round-trip adds
+// latency and cost without adding anything.
+//
+// The bar for firing is deliberately high. A regex cannot read context, and a
+// false positive is worse than a miss: the customer asks a real question and
+// gets a contact card instead of an answer, silently. So a match needs a
+// FIRST-PERSON request ("I want to speak to someone") or an imperative aimed at
+// us ("call me"). A sentence that merely mentions talking or calling — "does
+// Agentforce call customers automatically?", "do you talk to clients in ANZ?" —
+// falls through to Aria, who answers it properly. When in doubt, do not fire.
+//
+// IMPORTANT: ESCALATION_REPLY duplicates CONTACT_SCRIPT in
+// aria_whatsapp_backend.py. The WhatsApp channel uses the Python copy, so the
+// two must be edited together — if you change a phone number here, change it
+// there as well.
+const ESCALATION_REPLY =
+  "Of course! Here's how to reach our team directly:\n\n" +
+  "📞 <strong>India:</strong> +91 8889123457\n" +
+  "📞 <strong>ANZ:</strong> +61 452269106\n" +
+  "📞 <strong>USA:</strong> +1-202 852 2571\n" +
+  "✉️ <strong>Email:</strong> sales@digicloudsolns.com\n\n" +
+  "Or share your name and number below and a consultant will call you " +
+  "within <strong>one business day</strong>.";
+
+// The third chip is a deliberate escape hatch: if the intercept misjudged, the
+// customer can get back to normal Q&A in one click.
+const ASK_INSTEAD_LABEL = 'Ask a question instead';
+const ESCALATION_SUGGESTIONS = [
+  'Share my contact details',
+  'Book a free consultation',
+  ASK_INSTEAD_LABEL
+];
+
+// Reply to the escape-hatch chip. Handled locally too — it needs no model.
+const ASK_INSTEAD_REPLY =
+  "Of course — ask away. I can help with our Salesforce services, " +
+  "implementation timelines, integrations, industries we serve, or client " +
+  "case studies.";
+const ASK_INSTEAD_SUGGESTIONS = [
+  'What services do you offer?',
+  'Which industries do you serve?',
+  'How long does implementation take?'
+];
+
+// Phrases that ask to reach a PERSON. Each alternative carries its own
+// first-person subject or imperative, so the keyword alone can never match.
+const ESCALATION_PATTERNS = [
+  // "I want / need / would like to speak|talk to ..."
+  /\b(?:i|we)\s*(?:'d|would|'ll|will)?\s*(?:want|need|like|prefer|wish)\b[^.?!]{0,30}\b(?:speak|talk|chat|connect)\b/i,
+  // "can I speak to ...", "could we talk to ..."
+  /\b(?:can|could|may|might)\s+(?:i|we)\b[^.?!]{0,30}\b(?:speak|talk|chat|connect)\b/i,
+  // "let me speak to ...", "put me in touch"
+  /\blet\s+(?:me|us)\b[^.?!]{0,20}\b(?:speak|talk|chat)\b/i,
+  /\bput\s+(?:me|us)\s+in\s+touch\b/i,
+  // "connect me with a consultant"
+  /\bconnect\s+(?:me|us)\b/i,
+  // "call me", "call me back", "give me a call", "ring me"
+  /\b(?:call|ring|phone)\s+(?:me|us)\b/i,
+  /\bgive\s+(?:me|us)\s+a\s+(?:call|ring)\b/i,
+  // "can someone call me", "have someone reach out to me"
+  /\b(?:can|could|will|would)\s+(?:someone|somebody|anyone|a\s+\w+)\b[^.?!]{0,30}\b(?:call|contact|reach)\b[^.?!]{0,15}\b(?:me|us)\b/i,
+  /\b(?:have|get)\s+(?:someone|somebody)\b[^.?!]{0,30}\b(?:call|contact|reach)\b/i,
+  // "I want someone to call me"
+  /\b(?:i|we)\s*(?:'d|would)?\s*(?:want|need|like)\b[^.?!]{0,30}\b(?:someone|somebody|a\s+\w+)\b[^.?!]{0,20}\b(?:call|contact|reach)\b/i,
+  // "reach out to me", "contact me"
+  /\b(?:reach\s+out\s+to|contact)\s+(?:me|us)\b/i,
+  // "I want to book|schedule a call|meeting|consultation"
+  /\b(?:i|we)\s*(?:'d|would)?\s*(?:want|need|like|wish)\b[^.?!]{0,30}\b(?:book|schedule|arrange|set\s+up)\b[^.?!]{0,25}\b(?:call|meeting|consultation|demo|appointment)\b/i,
+  /\b(?:book|schedule|arrange)\s+(?:me\s+)?a\s+(?:call|meeting|consultation|appointment)\b/i,
+  // Explicit human requests: "talk to a human", "speak to a real person"
+  /\b(?:speak|talk|chat|connect)\s+(?:to|with)\s+(?:a\s+|an\s+|the\s+)?(?:human|real\s+person|person|agent|consultant|advisor|sales|someone|somebody|your\s+team|a\s+member)\b/i,
+  // Bare, unambiguous requests typed on their own
+  /^\s*(?:human|agent|talk\s+to\s+human|speak\s+to\s+human|real\s+person)\s*[.!?]*\s*$/i
+];
+
+// Contexts where the words appear but no one is asking for a person. Checked
+// first, so a product question about calling always wins over the patterns.
+const ESCALATION_BLOCKERS = [
+  // Asking what the PRODUCT does: "does Agentforce call customers?"
+  /\b(?:does|do|can|will)\s+(?:agentforce|salesforce|the\s+(?:agent|bot|system|platform)|it|aria)\b/i,
+  // Asking about digiCloud's practices: "do you talk to clients in ANZ?"
+  /\b(?:do|does)\s+you(?:r)?\b[^.?!]{0,20}\b(?:clients?|customers?|users?)\b/i,
+  // Definition questions: "what is Agentforce", "how does X work"
+  /\b(?:what|how)\s+(?:is|are|does|do)\b[^.?!]{0,30}\b(?:agentforce|automation|chatbot|ai\s+agent)\b/i
+];
+
+// A trailing question, or a question word paired with "?", means the customer
+// wants an answer as well as (or instead of) a callback. Bare requests such as
+// "can someone call me?" are excluded: those are requests phrased politely, not
+// questions needing an answer.
+const CARRIES_A_QUESTION =
+  /\b(?:tell\s+me|what|which|how|why|when|where|who|explain|describe|more\s+about|do\s+you\s+(?:have|offer|support|provide))\b/i;
+
+/**
+ * True when the message is a clear request to reach a human.
+ * Conservative by design: anything ambiguous returns false and goes to Aria.
+ */
+function isEscalationRequest(message) {
+  if (typeof message !== 'string') return false;
+  const text = message.trim();
+  // Very long messages are usually detailed questions, not "call me".
+  if (!text || text.length > 200) return false;
+
+  if (ESCALATION_BLOCKERS.some(re => re.test(text))) return false;
+
+  // A compound message - "call me, but first tell me about Agentforce" - must
+  // go to Aria: only she can answer the question half, and she escalates via
+  // the <escalate/> marker afterwards. Answering it here would silently drop
+  // the customer's actual question.
+  if (CARRIES_A_QUESTION.test(text)) return false;
+
+  return ESCALATION_PATTERNS.some(re => re.test(text));
+}
+
+// ── Client-side fallbacks (only used when the backend omits the fields) ──────
+// Matches the escalation reply by its contact block rather than by guessing at
+// the customer's intent, which the backend has already judged.
+const ESCALATION_HINT_RE = /sales@digicloudsolns\.com|\+91\s*8889123457/i;
+
+function looksLikeEscalation(text) {
+  return ESCALATION_HINT_RE.test(text || '');
+}
+
+function defaultSuggestions(escalate) {
+  return escalate
+    ? ['Share my contact details', 'Book a free consultation']
+    : ['What services do you offer?', 'Which industries do you serve?', 'I want to speak to someone'];
+}
+
+// ── Public entrypoint ───────────────────────────────────────────────────────
+// Always resolves. On failure it returns a usable fallback reply plus `ok:false`
+// so the caller can decide whether to keep the exchange in history.
+async function getAriaResponse(msg, history) {
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= ARIA_API.retries; attempt++) {
+    // AbortController is used rather than Promise.race so a timed-out request
+    // is actually cancelled instead of left in flight.
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), ARIA_API.timeoutMs) : null;
+
+    try {
+      const result = await requestAria(msg, history, controller ? controller.signal : undefined);
+      return { ok: true, ...result };
+    } catch (e) {
+      lastError = e instanceof AriaApiError
+        ? e
+        : new AriaApiError('Unexpected client error: ' + (e && e.message), { retryable: false });
+
+      console.error(
+        '[Aria] chat request failed (attempt ' + (attempt + 1) + '/' + (ARIA_API.retries + 1) + '):',
+        lastError.message,
+        lastError.status ? '(HTTP ' + lastError.status + ')' : ''
+      );
+
+      if (!lastError.retryable || attempt === ARIA_API.retries) break;
+      await sleep(ARIA_API.retryDelayMs * (attempt + 1));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  return {
+    ok: false,
+    error: lastError,
+    text: (lastError && lastError.userMessage) || FALLBACK_CONTACT,
+    suggestions: FALLBACK_SUGGESTIONS,
+    escalate: !(lastError && lastError.userMessage)   // offer the form only on a hard failure
+  };
 }
 
 // function getAriaResponse(msg, history) {
@@ -454,16 +741,45 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 // ── Add messages ─────────────────────────────────────────────────────────────
-function addBotMessage(text, suggestions = [], showContactForm = false) {
+function addBotMessage(text, suggestions, showContactForm) {
   const msgs = document.getElementById('messages');
+  if (!msgs) return;
+
+  const list = Array.isArray(suggestions) ? suggestions : [];
+  const body = typeof text === 'string' && text.trim() ? text : FALLBACK_CONTACT;
+
   const wrap = document.createElement('div');
   wrap.className = 'msg-wrap bot';
   const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  wrap.innerHTML = `
-    <div class="bubble bot">${text.replace(/\n/g,'<br>')}</div>
-    <span class="msg-time">${time}</span>
-    ${suggestions.length ? `<div class="suggestions">${suggestions.map(s => `<button class="suggestion-btn" onclick="sendMessage('${s.replace(/'/g,"&#39;")}')">${s}</button>`).join('')}</div>` : ''}
-  `;
+
+  // Bot copy intentionally allows the limited inline HTML Aria emits (<strong>,
+  // <em>, <br>). Suggestion labels are attached via textContent and a listener
+  // rather than an onclick string, so no backend value is ever parsed as markup
+  // or as code.
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble bot';
+  bubble.innerHTML = body.replace(/\n/g, '<br>');
+  wrap.appendChild(bubble);
+
+  const stamp = document.createElement('span');
+  stamp.className = 'msg-time';
+  stamp.textContent = time;
+  wrap.appendChild(stamp);
+
+  if (list.length) {
+    const row = document.createElement('div');
+    row.className = 'suggestions';
+    list.forEach(s => {
+      const btn = document.createElement('button');
+      btn.className = 'suggestion-btn';
+      btn.type = 'button';
+      btn.textContent = s;
+      btn.addEventListener('click', () => send(s));
+      row.appendChild(btn);
+    });
+    wrap.appendChild(row);
+  }
+
   msgs.appendChild(wrap);
   scrollBottom();
   if (showContactForm) showContactFormFn();
@@ -471,6 +787,7 @@ function addBotMessage(text, suggestions = [], showContactForm = false) {
 
 function addUserMessage(text) {
   const msgs = document.getElementById('messages');
+  if (!msgs) return;
   const wrap = document.createElement('div');
   wrap.className = 'msg-wrap user';
   const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -481,6 +798,7 @@ function addUserMessage(text) {
 
 function showTyping() {
   const msgs = document.getElementById('messages');
+  if (!msgs || document.getElementById('typing-ind')) return;
   const t = document.createElement('div');
   t.className = 'typing'; t.id = 'typing-ind';
   t.innerHTML = '<div class="typing-bubble"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>';
@@ -494,70 +812,213 @@ function removeTyping() {
 }
 
 // ── Send message ─────────────────────────────────────────────────────────────
-function sendMessage(text) {
+const MAX_MESSAGE_LENGTH = 2000;
+
+async function sendMessage(text) {
   const input = document.getElementById('msg-input');
-  const msg = text || input.value.trim();
+
+  // The retry suggestion resends the previous question instead of itself.
+  const isRetry = text === RETRY_LABEL;
+  const raw = isRetry ? lastUserMessage : (typeof text === 'string' ? text : (input ? input.value : ''));
+  const msg = (raw || '').trim().slice(0, MAX_MESSAGE_LENGTH);
   if (!msg || isTyping) return;
 
+  lastUserMessage = msg;
   addUserMessage(msg);
-  input.value = '';
-  input.style.height = 'auto';
+  if (!text && input) {
+    input.value = '';
+    input.style.height = 'auto';
+  }
   toggleSend();
+
   isTyping = true;
   showTyping();
+
+  // The user turn is recorded before the call so the backend sees it in history
+  // on a retry; it is rolled back below if the request fails outright.
   history.push({ role: 'user', content: msg });
 
-  setTimeout(async() => {
-    try{
-    const response = await getAriaResponse(msg, history);
+  // A short delay keeps the typing indicator from flashing on a fast reply.
+  await sleep(500);
 
+  // ── Locally handled turns ────────────────────────────────────────────────
+  // A clear request for a person, and the escape hatch out of it, are answered
+  // here without a backend call: both replies are fixed text. The exchange is
+  // still appended to `history`, so Aria has the full context on the next turn.
+  if (isEscalationRequest(msg)) {
     removeTyping();
     isTyping = false;
+    toggleSend();
+    addBotMessage(ESCALATION_REPLY, ESCALATION_SUGGESTIONS, true);
+    history.push({ role: 'assistant', content: ESCALATION_REPLY });
+    return;
+  }
 
-    addBotMessage(response.text, response.suggestions || [], response.escalate || false);
+  if (msg === ASK_INSTEAD_LABEL) {
+    removeTyping();
+    isTyping = false;
+    toggleSend();
+    addBotMessage(ASK_INSTEAD_REPLY, ASK_INSTEAD_SUGGESTIONS, false);
+    history.push({ role: 'assistant', content: ASK_INSTEAD_REPLY });
+    return;
+  }
 
-    history.push({ 
-      role: 'assistant',
-       content: response.text 
-    });
-    }catch(err){
-  console.error('Aria API error:', error);
+  let response;
+  try {
+    response = await getAriaResponse(msg, history);
+  } catch (err) {
+    // getAriaResponse is written to always resolve; this guards against a
+    // programming error there ever taking the whole widget down.
+    console.error('[Aria] unhandled error in getAriaResponse:', err);
+    response = { ok: false, text: FALLBACK_CONTACT, suggestions: FALLBACK_SUGGESTIONS, escalate: true };
+  } finally {
+    // Runs on every path, so the widget can never be left stuck in "typing".
+    removeTyping();
+    isTyping = false;
+    toggleSend();
+  }
 
-  removeTyping();
-  isTyping = false;
+  addBotMessage(response.text, response.suggestions, response.escalate);
 
-  addBotMessage(
-    "I'm sorry, I couldn't connect to Aria right now. Please try again.",
-    []
-  );
-    }
-  }, 800 + Math.random() * 600);
-
+  if (response.ok) {
+    history.push({ role: 'assistant', content: response.text });
+  } else {
+    // Drop the failed turn so the next request is not sent with a dangling user
+    // message and a fallback that Aria never actually said.
+    history.pop();
+  }
 }
 
 // ── Contact form ─────────────────────────────────────────────────────────────
 function showContactFormFn() {
   const form = document.getElementById('contact-form');
-  if (!contactFormVisible) { form.style.display = 'block'; contactFormVisible = true; scrollBottom(); }
+  if (form && !contactFormVisible) { form.style.display = 'block'; contactFormVisible = true; scrollBottom(); }
 }
 
-function submitContact() {
-  const name = document.getElementById('cf-name').value.trim();
-  const phone = document.getElementById('cf-phone').value.trim();
-  const email = document.getElementById('cf-email').value.trim();
-  if (!name || (!phone && !email)) { alert('Please provide your name and at least a phone number or email.'); return; }
+// Shared confirmation copy, so the form and the typed-in-chat path agree.
+const LEAD_THANKS_HTML =
+  "Thank you for sharing your details! I've noted them and a Salesforce " +
+  "consultant from digiCloud will reach out to you within " +
+  "<strong>one business day</strong>.\n\n" +
+  "Anything else I can help with in the meantime?";
+const LEAD_THANKS_SUGGESTIONS = ['Tell me about implementation', 'What Salesforce clouds do you offer?'];
 
-  // In production: POST to your backend here
-  // fetch('/api/aria/lead', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name,phone,email}) });
-  console.log('Lead captured:', { name, phone, email });
-
+async function submitContact() {
+  const nameEl = document.getElementById('cf-name');
+  const phoneEl = document.getElementById('cf-phone');
+  const emailEl = document.getElementById('cf-email');
   const form = document.getElementById('contact-form');
-  form.innerHTML = `<div class="contact-success">✓ Thank you, ${escapeHtml(name)}! A consultant will reach out to you ${phone ? 'at ' + escapeHtml(phone) : 'at ' + escapeHtml(email)} within one business day.</div>`;
-  addBotMessage(`Thank you <strong>${escapeHtml(name)}</strong>! Your details have been passed to our team. A Salesforce consultant will reach out within <strong>one business day</strong>.\n\nIs there anything else I can help you with?`, ["Tell me about Agentforce","Which industries do you serve?"]);
+  const btn = form ? form.querySelector('.contact-submit') : null;
+  if (!nameEl || !phoneEl || !emailEl || !form) return;
+
+  const name = nameEl.value.trim();
+  const phone = phoneEl.value.trim();
+  const email = emailEl.value.trim();
+
+  if (!name || (!phone && !email)) {
+    showFormError(form, 'Please provide your name and at least a phone number or email.');
+    return;
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    showFormError(form, 'That email address does not look right. Please check it.');
+    return;
+  }
+  if (phone && !/^\+?[\d\s-]{9,20}$/.test(phone)) {
+    showFormError(form, 'That phone number does not look right. Please check it.');
+    return;
+  }
+
+  clearFormError(form);
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+
+  const outcome = await postLead({ name, phone, email });
+
+  if (btn) { btn.disabled = false; btn.textContent = 'Request Callback →'; }
+
+  if (!outcome.ok) {
+    // The lead did not reach the team. Say so plainly and leave the form filled
+    // in so the details are not lost and the customer can retry.
+    showFormError(form, outcome.message);
+    return;
+  }
+
+  form.innerHTML =
+    '<div class="contact-success">✓ Thank you, ' + escapeHtml(name) +
+    '! A consultant will reach out to you ' +
+    (phone ? 'at ' + escapeHtml(phone) : 'at ' + escapeHtml(email)) +
+    ' within one business day.</div>';
+  addBotMessage(LEAD_THANKS_HTML, LEAD_THANKS_SUGGESTIONS, false);
+}
+
+// POSTs the lead. Always resolves; never lets an exception reach the UI.
+async function postLead(lead) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), ARIA_API.timeoutMs) : null;
+  try {
+    const res = await fetch(ARIA_API.baseUrl + ARIA_API.leadEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: getSessionId(), ...lead }),
+      signal: controller ? controller.signal : undefined
+    });
+
+    if (res.ok) return { ok: true };
+
+    if (res.status === 429) {
+      return { ok: false, message: "You've sent this a few times already. Please give it a minute, or call us on +91 8889123457." };
+    }
+    if (res.status >= 400 && res.status < 500) {
+      // Surface the server's validation reason when it is a plain string.
+      let detail = '';
+      try {
+        const body = await res.json();
+        if (body && typeof body.detail === 'string') detail = body.detail;
+      } catch (e) { /* body was not JSON; fall through to the generic message */ }
+      return { ok: false, message: detail ? 'Please check your details: ' + detail + '.' : 'Please check your details and try again.' };
+    }
+    return { ok: false, message: LEAD_FAILURE_MESSAGE };
+  } catch (e) {
+    console.error('[Aria] lead submission failed:', e && e.message);
+    return { ok: false, message: LEAD_FAILURE_MESSAGE };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+const LEAD_FAILURE_MESSAGE =
+  "Sorry, we couldn't send your details just now. Please try again, or reach us " +
+  'directly on +91 8889123457 or sales@digicloudsolns.com.';
+
+function showFormError(form, message) {
+  let el = form.querySelector('.contact-error');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'contact-error';
+    el.setAttribute('role', 'alert');
+    const btn = form.querySelector('.contact-submit');
+    form.insertBefore(el, btn || null);
+  }
+  el.textContent = message;
+}
+
+function clearFormError(form) {
+  const el = form.querySelector('.contact-error');
+  if (el) el.remove();
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
-function handleKey(e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }
+// Inline handlers call this so an unexpected rejection is logged rather than
+// surfacing as an unhandled promise rejection.
+function send(text) {
+  Promise.resolve(sendMessage(text)).catch(err => console.error('[Aria] sendMessage failed:', err));
+}
+
+// Same guard for the contact form's submit handler.
+function submitLead() {
+  Promise.resolve(submitContact()).catch(err => console.error('[Aria] submitContact failed:', err));
+}
+
+function handleKey(e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }
 
 function autoResize(el) {
   el.style.height = 'auto';
@@ -568,10 +1029,11 @@ function toggleSend() {
   const input = document.getElementById('msg-input');
   const btn = document.getElementById('send-btn');
   const icon = document.getElementById('send-icon');
-  const hasText = input.value.trim().length > 0;
-  btn.disabled = !hasText;
-  btn.className = 'send-btn' + (hasText ? ' active' : '');
-  icon.setAttribute('stroke', hasText ? '#fff' : '#94A3B8');
+  if (!input || !btn || !icon) return;
+  const enabled = input.value.trim().length > 0 && !isTyping;
+  btn.disabled = !enabled;
+  btn.className = 'send-btn' + (enabled ? ' active' : '');
+  icon.setAttribute('stroke', enabled ? '#fff' : '#94A3B8');
 }
 
 function scrollBottom() {

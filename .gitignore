@@ -32,3 +32,12 @@ pythonenv/
 .DS_Store
 
 CLAUDE.md
+
+# Captured leads (personal data - never commit)
+leads.jsonl
+knowledge/leads.jsonl
+knowledge/sync_log.json
+
+
+# Internal handover notes (server details, known weaknesses)
+WORDPRESS_HANDOVER.md

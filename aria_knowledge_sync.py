@@ -36,8 +36,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+import warnings
+
 import httpx
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+
+# Sitemaps are XML but we parse them with html.parser on purpose — it avoids
+# an lxml dependency and works fine for extracting <loc> tags.
+warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 from fastapi import FastAPI, Request, HTTPException, BackgroundTasks
 from dotenv import load_dotenv
 
@@ -55,8 +61,13 @@ SYNC_LOG_FILE      = KNOWLEDGE_DIR / "sync_log.json"
 
 KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
 
-# Pages to crawl — add any new product/service page here
-# When you add a new product (e.g. digiAnalytics), just add its URL to this list
+# Pages are discovered automatically from the site's sitemap (see discover_urls).
+# This list is no longer the source of truth for what gets crawled — it is a
+# safety net with two jobs:
+#   1. Fallback if discovery fails (sitemap moved/removed by a plugin change),
+#      so Aria never loses its knowledge because of an SEO plugin update.
+#   2. Expected-page check — if discovery misses one of these, the sync log says
+#      so instead of quietly shipping a thinner knowledge base.
 PAGES_TO_CRAWL = [
     "/",                                          # Home
     "/salesforce-partner/",                       # About / Company
@@ -87,6 +98,34 @@ PAGES_TO_CRAWL = [
     # "/digienqash/",                             # (once live on website)
 ]
 
+# ── Auto-discovery settings ───────────────────────────────────────────────────
+# Yoast/WordPress publishes a sitemap index listing every child sitemap.
+SITEMAP_URLS = [
+    "/sitemap_index.xml",   # Yoast SEO (what digicloudsolns.com uses)
+    "/sitemap.xml",         # generic / other plugins
+    "/wp-sitemap.xml",      # WordPress core 5.5+
+]
+
+# Child sitemaps to ignore. These are archive/listing pages — they hold links,
+# not facts, so crawling them adds noise to retrieval without adding knowledge.
+SKIP_SITEMAPS = ("category", "post_tag", "author", "team-category",
+                 "service-category", "testimonial-category", "portfolios-category")
+
+# URL patterns to skip regardless of which sitemap they came from.
+SKIP_URL_PATTERNS = ("/wp-content/", "/wp-json/", "/feed/", "/tag/",
+                     "/author/", "/page/", "?", "#",
+                     # WordPress boilerplate / legal pages — no sales value,
+                     # and they dilute retrieval scoring if indexed.
+                     "/sample-page", "/privacy-policy", "/terms",
+                     "/cart", "/checkout", "/my-account")
+
+MAX_PAGES = 150  # ceiling, so a runaway sitemap can't crawl for hours
+
+# Filled in by crawl_website() so save_knowledge() can record how the page list
+# was obtained and whether any expected page went missing.
+LAST_CRAWL_INFO: dict = {"discovery_source": "unknown", "missing_expected": []}
+
+
 # digiCloud product knowledge — kept separately so product content
 # is preserved even if not yet published on the public website
 PRODUCT_KNOWLEDGE = {
@@ -112,6 +151,92 @@ PRODUCT_KNOWLEDGE = {
         "early_access": "Email sales@digicloudsolns.com mentioning digiField360 early access"
     }
 }
+
+
+# ── Page discovery ────────────────────────────────────────────────────────────
+def _clean_urls(urls, base_host: str) -> list[str]:
+    """Keep on-site content URLs, drop assets/archives/duplicates, preserve order."""
+    seen, out = set(), []
+    for u in urls:
+        u = u.strip()
+        if not u.startswith("http"):
+            continue
+        # Stay on our own site — sitemaps sometimes list external URLs.
+        if base_host not in u:
+            continue
+        if any(pat in u for pat in SKIP_URL_PATTERNS):
+            continue
+        # www and non-www are the same page; normalise so we fetch it once.
+        norm = u.replace("://www.", "://").rstrip("/") or u
+        if norm in seen:
+            continue
+        seen.add(norm)
+        out.append(u)
+    return out
+
+
+async def fetch_sitemap_urls(client: httpx.AsyncClient, url: str) -> list[str]:
+    """Return the <loc> values from one sitemap, or [] if it isn't usable."""
+    try:
+        resp = await client.get(url, timeout=20, follow_redirects=True)
+        resp.raise_for_status()
+    except Exception as e:
+        log.debug(f"Sitemap not available at {url}: {e}")
+        return []
+    # A missing sitemap often returns a styled 404 HTML page with status 200,
+    # so check the body actually looks like XML before parsing it.
+    if "<loc>" not in resp.text:
+        return []
+    soup = BeautifulSoup(resp.text, "html.parser")
+    return [loc.get_text(strip=True) for loc in soup.find_all("loc")]
+
+
+async def discover_urls() -> tuple[list[str], str]:
+    """
+    Find every content page on the site from its sitemap.
+
+    Returns (urls, source) where source is "sitemap" or "fallback-list" so the
+    sync log can record how the page list was obtained.
+    """
+    base_host = SITE_URL.split("://")[-1].replace("www.", "").rstrip("/")
+
+    async with httpx.AsyncClient(headers={"User-Agent": "AriaKnowledgeBot/1.0 (digicloud.ai)"}) as client:
+        for path in SITEMAP_URLS:
+            entries = await fetch_sitemap_urls(client, SITE_URL.rstrip("/") + path)
+            if not entries:
+                continue
+
+            # A sitemap index points at child sitemaps rather than pages.
+            children = [u for u in entries if u.endswith(".xml")]
+            if children:
+                wanted = [c for c in children
+                          if not any(skip in c.rsplit("/", 1)[-1] for skip in SKIP_SITEMAPS)]
+                log.info(f"Sitemap index: {len(children)} child sitemaps, crawling {len(wanted)}")
+                page_urls = []
+                for child in wanted:
+                    page_urls.extend(await fetch_sitemap_urls(client, child))
+            else:
+                page_urls = entries
+
+            urls = _clean_urls(page_urls, base_host)
+            if urls:
+                log.info(f"Discovered {len(urls)} pages from {path}")
+                return urls[:MAX_PAGES], "sitemap"
+
+    # No sitemap worked — fall back so a plugin change can't wipe Aria's knowledge.
+    log.warning("Sitemap discovery failed — falling back to PAGES_TO_CRAWL")
+    return [SITE_URL.rstrip("/") + p for p in PAGES_TO_CRAWL], "fallback-list"
+
+
+def check_expected_pages(crawled_urls: list[str]) -> list[str]:
+    """Which PAGES_TO_CRAWL paths did discovery not find? Empty list = all present."""
+    found = {u.replace("://www.", "://").rstrip("/") for u in crawled_urls}
+    missing = []
+    for path in PAGES_TO_CRAWL:
+        expected = (SITE_URL.rstrip("/") + path).replace("://www.", "://").rstrip("/")
+        if expected not in found:
+            missing.append(path)
+    return missing
 
 
 # ── Page crawler ──────────────────────────────────────────────────────────────
@@ -178,9 +303,9 @@ async def fetch_page(client: httpx.AsyncClient, url: str) -> dict:
 
 
 async def crawl_website() -> list[dict]:
-    """Crawl all configured pages concurrently."""
-    urls = [SITE_URL.rstrip("/") + path for path in PAGES_TO_CRAWL]
-    log.info(f"Starting crawl of {len(urls)} pages on {SITE_URL}")
+    """Discover every page on the site, then crawl them in batches."""
+    urls, source = await discover_urls()
+    log.info(f"Starting crawl of {len(urls)} pages on {SITE_URL} (source: {source})")
 
     results = []
     # Crawl in batches of 5 to be respectful to the server
@@ -195,6 +320,14 @@ async def crawl_website() -> list[dict]:
     successful = [r for r in results if "error" not in r]
     failed = [r for r in results if "error" in r]
     log.info(f"Crawl complete: {len(successful)} success, {len(failed)} failed")
+
+    missing = check_expected_pages([r["url"] for r in successful])
+    if missing:
+        log.warning(f"Expected pages not crawled: {', '.join(missing)}")
+
+    # Stashed for the sync log — a plain list can't carry attributes.
+    LAST_CRAWL_INFO["discovery_source"] = source
+    LAST_CRAWL_INFO["missing_expected"] = missing
     return results
 
 
@@ -267,28 +400,58 @@ def build_knowledge_json(crawled_pages: list[dict]) -> dict:
     return knowledge
 
 
-def save_knowledge(knowledge: dict):
-    """Save knowledge JSON and update the sync log."""
+def append_sync_log(entry: dict):
+    """Append one run to the sync log, keeping the last 50 entries."""
+    log_entries = []
+    if SYNC_LOG_FILE.exists():
+        with open(SYNC_LOG_FILE, encoding="utf-8") as f:
+            try: log_entries = json.load(f)
+            except: pass
+    log_entries.append(entry)
+    log_entries = log_entries[-50:]
+    with open(SYNC_LOG_FILE, "w", encoding="utf-8") as f:
+        json.dump(log_entries, f, indent=2)
+
+
+def save_knowledge(knowledge: dict, trigger: str = "manual"):
+    """Save knowledge JSON and record the run in the sync log."""
     with open(KNOWLEDGE_FILE, "w", encoding="utf-8") as f:
         json.dump(knowledge, f, indent=2, ensure_ascii=False)
     log.info(f"Knowledge saved to {KNOWLEDGE_FILE} ({KNOWLEDGE_FILE.stat().st_size // 1024}KB)")
 
-    # Append to sync log
-    log_entry = {
+    crawled = knowledge["_meta"]["pages_crawled"]
+    failed  = knowledge["_meta"]["pages_failed"]
+
+    # A handful of failures is normal — the sitemap lists a few dead URLs the web
+    # team never cleaned up. Only flag "partial" when enough pages fail that the
+    # knowledge base is meaningfully thinner, so the status stays meaningful
+    # instead of reading "partial" forever.
+    total = crawled + failed
+    degraded = failed > max(5, total * 0.15)
+    missing = LAST_CRAWL_INFO.get("missing_expected", [])
+
+    if missing:
+        status = "partial"
+        reason = f"{crawled} pages crawled, missing expected: {', '.join(missing)}"
+    elif degraded:
+        status = "partial"
+        reason = f"{crawled} pages crawled, {failed} failed"
+    else:
+        status = "success"
+        reason = (f"{crawled} pages crawled" if failed == 0
+                  else f"{crawled} pages crawled, {failed} dead links skipped")
+
+    append_sync_log({
         "synced_at": knowledge["_meta"]["last_synced"],
-        "pages_crawled": knowledge["_meta"]["pages_crawled"],
-        "pages_failed": knowledge["_meta"]["pages_failed"],
-        "file_size_kb": KNOWLEDGE_FILE.stat().st_size // 1024
-    }
-    log_entries = []
-    if SYNC_LOG_FILE.exists():
-        with open(SYNC_LOG_FILE) as f:
-            try: log_entries = json.load(f)
-            except: pass
-    log_entries.append(log_entry)
-    log_entries = log_entries[-50:]  # Keep last 50 entries
-    with open(SYNC_LOG_FILE, "w") as f:
-        json.dump(log_entries, f, indent=2)
+        "trigger": trigger,
+        "status": status,
+        "reason": reason,
+        "pages_crawled": crawled,
+        "pages_failed": failed,
+        "discovery_source": LAST_CRAWL_INFO.get("discovery_source", "unknown"),
+        "missing_expected": LAST_CRAWL_INFO.get("missing_expected", []),
+        "file_size_kb": KNOWLEDGE_FILE.stat().st_size // 1024,
+    })
 
 
 async def run_full_sync(trigger: str = "manual"):
@@ -297,11 +460,23 @@ async def run_full_sync(trigger: str = "manual"):
     try:
         pages = await crawl_website()
         knowledge = build_knowledge_json(pages)
-        save_knowledge(knowledge)
+        save_knowledge(knowledge, trigger)
         log.info(f"Sync complete. {knowledge['_meta']['pages_crawled']} pages indexed.")
         return knowledge["_meta"]
     except Exception as e:
         log.error(f"Sync failed: {e}")
+        # Record the failure too — without this a run that dies before
+        # save_knowledge() leaves no trace, and a month of failed nightly
+        # syncs looks exactly like a month of no syncs at all.
+        append_sync_log({
+            "synced_at": datetime.utcnow().isoformat(),
+            "trigger": trigger,
+            "status": "failed",
+            "reason": f"{type(e).__name__}: {e}"[:300],
+            "pages_crawled": 0,
+            "pages_failed": len(PAGES_TO_CRAWL),
+            "file_size_kb": KNOWLEDGE_FILE.stat().st_size // 1024 if KNOWLEDGE_FILE.exists() else 0,
+        })
         raise
 
 

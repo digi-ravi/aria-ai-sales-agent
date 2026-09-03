@@ -30,7 +30,7 @@ META WEBHOOK SETUP:
   5. Subscribe to: messages
 """
 
-import os, json, hashlib, hmac, time, asyncio
+import os, json, hashlib, hmac, time, asyncio, csv, io
 import httpx, structlog
 from datetime import datetime
 from fastapi import FastAPI, Request, Response, HTTPException, BackgroundTasks
@@ -46,12 +46,159 @@ log = structlog.get_logger()
 OPENAI_API_KEY       = os.getenv("OPENAI_API_KEY", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini").lower()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 WA_TOKEN             = os.getenv("WA_TOKEN", "")
 WA_PHONE_NUMBER_ID   = os.getenv("WA_PHONE_NUMBER_ID", "")
 WA_WEBHOOK_SECRET    = os.getenv("WA_WEBHOOK_SECRET", "digicloud-aria")
 LEAD_NOTIFY_EMAIL    = os.getenv("LEAD_NOTIFY_EMAIL", "sales@digicloudsolns.com")
 SENDGRID_API_KEY     = os.getenv("SENDGRID_API_KEY", "")
 REDIS_URL            = os.getenv("REDIS_URL", "redis://localhost:6379")
+
+# ── Escalation & lead capture ─────────────────────────────────────────────────
+# Aria emits <escalate/> when the customer asks to speak to a person. The reply
+# is then replaced by CONTACT_SCRIPT so the phone numbers are always correct and
+# never hallucinated; the flag also tells the widget to open the lead form.
+#
+# IMPORTANT: the website widget intercepts clear escalation requests before they
+# reach this service and answers them from its own copy of this text. So
+# CONTACT_SCRIPT is duplicated as ESCALATION_REPLY in aria-chat-page.html -
+# edit the two together. This copy still serves WhatsApp, and the web path
+# whenever the widget's stricter matcher does not fire.
+ESCALATE_RE = re.compile(r"<escalate\s*/?>", re.IGNORECASE)
+
+CONTACT_SCRIPT = (
+    "Of course! Here's how to reach our team directly:\n\n"
+    "\U0001F4DE <strong>India:</strong> +91 8889123457\n"
+    "\U0001F4DE <strong>ANZ:</strong> +61 452269106\n"
+    "\U0001F4DE <strong>USA:</strong> +1-202 852 2571\n"
+    "✉️ <strong>Email:</strong> sales@digicloudsolns.com\n\n"
+    "Or share your name and number below and a consultant will call you "
+    "within <strong>one business day</strong>."
+)
+CONTACT_SUGGESTIONS = ["Share my contact details", "Book a free consultation"]
+
+# Shown when the customer types their details into the chat instead of using the
+# form. The widget reuses this wording after a form submit so both paths agree.
+LEAD_THANKS = (
+    "Thank you for sharing your details! I've noted them and a Salesforce "
+    "consultant from digiCloud will reach out to you within "
+    "<strong>one business day</strong>.\n\n"
+    "Anything else I can help with in the meantime?"
+)
+LEAD_SUGGESTIONS = ["Tell me about implementation", "What Salesforce clouds do you offer?"]
+
+# Default chips offered on an ordinary reply, so the conversation keeps moving.
+DEFAULT_SUGGESTIONS = [
+    "What services do you offer?",
+    "Which industries do you serve?",
+    "I want to speak to someone",
+]
+
+# Contact details are only captured when the customer clearly volunteers them:
+# an intent phrase AND a real-looking value. A bare number in a question such as
+# "we have 500 users" must never be mistaken for a lead.
+_INTENT_RE = re.compile(
+    r"\b(my\s+name\s+is|i\s*am|i'm|this\s+is|call\s+me|"
+    r"my\s+(?:phone|mobile|number|email|e-mail|contact)|"
+    r"(?:phone|mobile|number|email|e-mail|contact)\s+(?:is|:)|"
+    r"reach\s+me|contact\s+me|here's\s+my|heres\s+my)",
+    re.IGNORECASE,
+)
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# 9-15 digits with optional +, spaces or dashes — loose enough for international
+# formats, tight enough to skip small counts like "500 users".
+_PHONE_RE = re.compile(r"(?<![\d@.])(?:\+\d{1,3}[\s-]?)?\d(?:[\s-]?\d){8,14}(?![\d@.])")
+_NAME_RE = re.compile(
+    r"(?:my\s+name\s+is|i\s*am|i'm|this\s+is|call\s+me)\s+"
+    r"([A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,2})",
+    re.IGNORECASE,
+)
+# Words that follow "I am"/"I'm" in a sentence rather than starting a name.
+_NOT_A_NAME = {
+    "looking", "interested", "trying", "just", "here", "not", "sure", "from",
+    "with", "in", "at", "the", "a", "an", "planning", "working", "based",
+    "evaluating", "considering", "wondering", "asking", "calling", "new",
+    # prepositions/fillers that can follow "call me" / "this is"
+    "on", "at", "back", "later", "asap", "today", "tomorrow", "regarding",
+    "about", "for", "to", "my", "me", "us", "you",
+}
+
+MAX_FIELD_LEN = 120
+MAX_MESSAGE_LEN = 2000
+
+# In-process rate limit for lead submissions. Deliberately simple: this service
+# runs single-process, and the goal is to blunt casual spam to the sales inbox,
+# not to be a hardened gateway. Put a real limiter at the edge for that.
+LEAD_RATE_MAX = 3            # submissions per client...
+LEAD_RATE_WINDOW = 600       # ...per 10 minutes
+_lead_hits: dict[str, list[float]] = {}
+
+
+def _allow_lead(client_key: str) -> bool:
+    """True if this client may submit another lead now."""
+    now = time.time()
+    hits = [t for t in _lead_hits.get(client_key, []) if now - t < LEAD_RATE_WINDOW]
+    if len(hits) >= LEAD_RATE_MAX:
+        _lead_hits[client_key] = hits
+        return False
+    hits.append(now)
+    _lead_hits[client_key] = hits
+    # Opportunistically drop stale entries so the dict cannot grow unbounded.
+    if len(_lead_hits) > 5000:
+        for k in [k for k, v in _lead_hits.items() if not any(now - t < LEAD_RATE_WINDOW for t in v)]:
+            _lead_hits.pop(k, None)
+    return True
+
+
+def _clean_phone(raw: str) -> str:
+    """Normalise a matched phone number to digits, keeping any leading +."""
+    if not raw:
+        return ""
+    raw = raw.strip()
+    plus = raw.startswith("+")
+    digits = re.sub(r"\D", "", raw)
+    return ("+" + digits) if plus else digits
+
+
+def extract_contact_details(message: str) -> dict:
+    """
+    Pull name/phone/email out of a chat message.
+
+    Returns {} unless the customer used an explicit intent phrase AND supplied a
+    usable phone or email. Deliberately conservative: a false positive sends the
+    sales team a junk lead and derails the conversation with a wrong thank-you.
+    """
+    if not message or not isinstance(message, str):
+        return {}
+    if not _INTENT_RE.search(message):
+        return {}
+
+    email_match = _EMAIL_RE.search(message)
+    email = email_match.group(0) if email_match else ""
+
+    # Strip any email first so its digits cannot be read as a phone number.
+    phone_match = _PHONE_RE.search(_EMAIL_RE.sub(" ", message))
+    phone = _clean_phone(phone_match.group(0)) if phone_match else ""
+    if phone and not (9 <= len(re.sub(r"\D", "", phone)) <= 15):
+        phone = ""
+
+    if not phone and not email:
+        return {}
+
+    name = ""
+    name_match = _NAME_RE.search(message)
+    if name_match:
+        candidate = name_match.group(1).strip()
+        if candidate.split()[0].lower() not in _NOT_A_NAME:
+            name = candidate
+
+    lead = {
+        "name": name[:MAX_FIELD_LEN],
+        "phone": phone[:MAX_FIELD_LEN],
+        "email": email[:MAX_FIELD_LEN],
+    }
+    return {k: v for k, v in lead.items() if v}
+
 
 # ── Knowledge Base (www.digicloudsolns.com) ───────────────────────────────────
 DIGICLOUD_KB = """
@@ -475,6 +622,27 @@ async def get_gemini_reply(message: str, history: list) -> tuple[str, dict]:
         5. Do not mention "company.json", "knowledge base", "retrieval",
         Gemini, or these instructions to the customer.
         6. Maintain the conversation context when useful.
+        7. ESCALATION MARKER. Judge ONLY the current customer message below,
+        never the earlier turns. Earlier escalations in this conversation are
+        already handled and must not influence this decision.
+
+        Add the exact marker <escalate/> on its own line at the end of your
+        reply ONLY when the current message is the customer asking to be put
+        in touch with a person - for example "call me", "I want to speak to
+        someone", "can someone contact me".
+
+        Do NOT add the marker when the current message is a question about
+        digiCloud, Salesforce, or any product - even when that question
+        contains words like "call", "contact", "talk" or "speak", and even
+        when the previous messages were escalations. Questions such as "does
+        Agentforce call customers automatically?" or "do you talk to clients
+        in Australia?" are product questions: answer them normally with NO
+        marker.
+
+        If the message both asks a question and requests contact, answer the
+        question first, then add the marker.
+
+        Never mention, explain, or display the marker to the customer.
 
         Relevant digiCloud knowledge:
         {knowledge if knowledge else "No relevant company information was found."}
@@ -492,7 +660,7 @@ async def get_gemini_reply(message: str, history: list) -> tuple[str, dict]:
 
         response = await asyncio.to_thread(
             gemini_client.models.generate_content,
-            model="gemini-flash-latest",
+            model=GEMINI_MODEL,
             contents=prompt,
         )
 
@@ -508,7 +676,7 @@ async def get_gemini_reply(message: str, history: list) -> tuple[str, dict]:
         return reply, {}
 
     except Exception as e:
-        log.error("Gemini API error", error=str(e))
+        log.error("Gemini API error", model=GEMINI_MODEL, error=str(e))
 
         return (
             "I'm sorry, I'm having trouble generating a response right now. "
@@ -635,6 +803,73 @@ Reply to this lead within 1 business day.
         log.error("Lead alert failed", error=str(e))
 
 
+# ── Lead storage ──────────────────────────────────────────────────────────────
+# Leads are appended to a JSONL file (one JSON object per line) as the durable
+# record. This happens BEFORE the email notification so a SendGrid outage, a bad
+# API key, or a restart can never lose a prospect's details. The email in
+# send_lead_alert remains the notification path and is unchanged.
+LEADS_FILE = Path(os.getenv("LEADS_DIR", os.getenv("KNOWLEDGE_DIR", "./knowledge"))) / "leads.jsonl"
+
+_leads_lock = asyncio.Lock()
+
+
+def _append_lead_sync(record: dict) -> None:
+    """Blocking append. Runs in a worker thread so the event loop is not stalled."""
+    LEADS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(LEADS_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+async def store_lead(lead: dict, phone: str = "") -> bool:
+    """
+    Append one lead to LEADS_FILE. Returns True on success.
+
+    Never raises: a storage failure must not break the customer's conversation.
+    The lock serialises concurrent writes so lines cannot interleave.
+    """
+    record = {
+        "ts": datetime.utcnow().isoformat() + "Z",
+        "name": lead.get("name", ""),
+        # `phone` may be a routing placeholder such as "web" for website leads;
+        # only fall back to it when it is an actual number.
+        "phone": lead.get("phone", "") or (phone if str(phone).strip().lstrip("+").isdigit() else ""),
+        "email": lead.get("email", ""),
+        "source": lead.get("source", "unknown"),
+        "topic": lead.get("topic", ""),
+        "intent": lead.get("intent", ""),
+        "session_id": lead.get("session_id", ""),
+    }
+    try:
+        async with _leads_lock:
+            await asyncio.to_thread(_append_lead_sync, record)
+        log.info("Lead stored", file=str(LEADS_FILE), source=record["source"])
+        return True
+    except Exception as e:
+        # Log loudly with the full record so the lead is at least recoverable
+        # from the service logs if the file could not be written.
+        log.error("Lead storage FAILED - lead recorded in log only",
+                  error=str(e), lead=record)
+        return False
+
+
+async def capture_lead(lead: dict, phone: str = "") -> None:
+    """
+    Persist a lead, then notify the sales team.
+
+    Storage first, email second: the file is the record of truth and the email
+    is best-effort. Neither step may raise - this runs as a background task, and
+    an escaping exception would be an unhandled error with the lead already
+    acknowledged to the customer.
+    """
+    await store_lead(lead, phone)
+    try:
+        await send_lead_alert(lead, phone or lead.get("phone", "web"))
+    except Exception as e:
+        # The lead is already safely on disk, so this is a notification problem,
+        # not a data-loss one. Log it and move on.
+        log.error("Lead notification failed (lead is stored)", error=str(e))
+
+
 # ── FastAPI app ────────────────────────────────────────────────────────────────
 app = FastAPI(title="Aria WhatsApp Agent — digiCloud Solutions", version="1.0.0")
 
@@ -646,22 +881,206 @@ async def health():
     return {"status": "ok", "service": "aria-whatsapp", "time": datetime.utcnow().isoformat()}
 
 @app.post("/api/v1/chat")
-async def web_chat(body: dict):
-    session_id = body.get("session_id", "")
-    message = body.get("message", "")
-    history = body.get("history", [])
+async def web_chat(body: dict, background: BackgroundTasks):
+    """
+    Website chat turn.
 
-    reply, _ = await get_aria_reply(
-        message,
-        history,
-        "web_" + session_id,
-        ""
-    )
+    Returns {reply, suggestions, escalate}. The widget renders whatever it is
+    given, so all conversation logic lives here and is shared with any future
+    channel. Every failure path still returns a usable reply — the caller must
+    never see an exception.
+    """
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid request body")
+
+    session_id = str(body.get("session_id") or "")[:128]
+    message = str(body.get("message") or "").strip()[:MAX_MESSAGE_LEN]
+    history = body.get("history")
+    if not isinstance(history, list):
+        history = []
+
+    if not message:
+        raise HTTPException(status_code=400, detail="message is required")
+
+    # 1. The customer typed their details into the chat. Answer with the
+    #    confirmation and hand the lead off without troubling the model.
+    lead = extract_contact_details(message)
+    if lead:
+        lead = {**lead, "intent": "hot", "topic": "Website chat", "source": "web_chat"}
+        lead["session_id"] = session_id
+        background.add_task(capture_lead, lead, lead.get("phone", "web"))
+        log.info("Lead captured from chat", session=session_id, fields=sorted(lead))
+        return {
+            "reply": LEAD_THANKS,
+            "suggestions": LEAD_SUGGESTIONS,
+            "escalate": False,
+        }
+
+    # 2. Ordinary turn: ask Aria.
+    try:
+        reply, _ = await get_aria_reply(message, history, "web_" + session_id, "")
+    except Exception as e:
+        # get_aria_reply already handles provider errors internally; this is the
+        # last line of defence so a bug there cannot surface as a 500.
+        log.error("Chat turn failed", session=session_id, error=str(e))
+        return {
+            "reply": CONTACT_SCRIPT,
+            "suggestions": CONTACT_SUGGESTIONS,
+            "escalate": True,
+        }
+
+    reply = (reply or "").strip()
+
+    # 3. Aria signals escalation with <escalate/>. Strip the marker and swap in
+    #    the scripted contact details so the numbers are never hallucinated.
+    escalate = bool(ESCALATE_RE.search(reply))
+    if escalate:
+        reply = ESCALATE_RE.sub("", reply).strip()
+        return {
+            "reply": CONTACT_SCRIPT,
+            "suggestions": CONTACT_SUGGESTIONS,
+            "escalate": True,
+        }
+
+    if not reply:
+        # Model returned nothing usable — fall back rather than show a blank.
+        log.warning("Empty reply from provider", session=session_id)
+        return {
+            "reply": CONTACT_SCRIPT,
+            "suggestions": CONTACT_SUGGESTIONS,
+            "escalate": True,
+        }
 
     return {
         "reply": reply,
-        "suggestions": []
+        "suggestions": DEFAULT_SUGGESTIONS,
+        "escalate": False,
     }
+
+
+@app.post("/api/v1/lead")
+async def web_lead(body: dict, request: Request, background: BackgroundTasks):
+    """
+    Lead submitted from the website contact form.
+
+    Validated and rate-limited per client; no auth, since any key shipped in
+    page source would be public anyway.
+    """
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid request body")
+
+    client_ip = (request.client.host if request.client else "") or "unknown"
+    session_id = str(body.get("session_id") or "")[:128]
+    if not _allow_lead(session_id or client_ip):
+        raise HTTPException(status_code=429, detail="Too many submissions. Please try again shortly.")
+
+    name = str(body.get("name") or "").strip()[:MAX_FIELD_LEN]
+    phone = _clean_phone(str(body.get("phone") or "").strip())[:MAX_FIELD_LEN]
+    email = str(body.get("email") or "").strip()[:MAX_FIELD_LEN]
+
+    if not name:
+        raise HTTPException(status_code=400, detail="name is required")
+    if email and not _EMAIL_RE.fullmatch(email):
+        raise HTTPException(status_code=400, detail="email is not valid")
+    if phone and not (9 <= len(re.sub(r"\D", "", phone)) <= 15):
+        raise HTTPException(status_code=400, detail="phone is not valid")
+    if not phone and not email:
+        raise HTTPException(status_code=400, detail="a phone number or email is required")
+
+    lead = {
+        "name": name,
+        "phone": phone,
+        "email": email,
+        "intent": "hot",
+        "topic": "Website contact form",
+        "source": "web_form",
+    }
+    lead["session_id"] = session_id
+    background.add_task(capture_lead, lead, phone or "web")
+    log.info("Lead captured from form", session=session_id, has_phone=bool(phone), has_email=bool(email))
+
+    return {"status": "ok", "message": LEAD_THANKS}
+
+
+@app.get("/api/v1/leads")
+async def list_leads(limit: int = 100, offset: int = 0, source: str = ""):
+    """
+    Read back stored leads, newest first.
+
+    Operational endpoint for the sales team, not for the public widget. It reads
+    the JSONL file directly, so it works even when SendGrid was never configured.
+
+      curl "http://localhost:8000/api/v1/leads"
+      curl "http://localhost:8000/api/v1/leads?limit=20&source=web_form"
+
+    NOTE: this returns personal data and has no authentication. Keep it on an
+    internal network, or put auth in front of it before exposing this service
+    publicly.
+    """
+    limit = max(1, min(int(limit or 100), 1000))
+    offset = max(0, int(offset or 0))
+
+    if not LEADS_FILE.exists():
+        return {"total": 0, "count": 0, "leads": [], "file": str(LEADS_FILE)}
+
+    try:
+        rows = []
+        with open(LEADS_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    # One corrupt line must not break the whole listing.
+                    log.warning("Skipping malformed line in leads file")
+    except Exception as e:
+        log.error("Could not read leads file", error=str(e))
+        raise HTTPException(status_code=500, detail="Could not read the leads file")
+
+    if source:
+        rows = [r for r in rows if r.get("source") == source]
+
+    rows.reverse()  # newest first
+    page = rows[offset:offset + limit]
+    return {"total": len(rows), "count": len(page), "offset": offset,
+            "file": str(LEADS_FILE), "leads": page}
+
+
+@app.get("/api/v1/leads.csv")
+async def leads_csv():
+    """Download every stored lead as CSV, for a spreadsheet or CRM import."""
+    if not LEADS_FILE.exists():
+        return Response(content="ts,name,phone,email,source,topic,intent,session_id\n",
+                        media_type="text/csv")
+
+    buf = io.StringIO()
+    writer = csv.DictWriter(
+        buf,
+        fieldnames=["ts", "name", "phone", "email", "source", "topic", "intent", "session_id"],
+        extrasaction="ignore",
+    )
+    writer.writeheader()
+    try:
+        with open(LEADS_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    writer.writerow(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    except Exception as e:
+        log.error("Could not build leads CSV", error=str(e))
+        raise HTTPException(status_code=500, detail="Could not read the leads file")
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="aria-leads.csv"'},
+    )
 
 
 @app.get("/wa/webhook")
@@ -788,7 +1207,7 @@ async def process_inbound(body: dict):
 
             # Alert sales team on hot leads
             if lead.get("intent") == "hot":
-                await send_lead_alert(lead, from_phone)
+                await capture_lead(lead, from_phone)
 
     except Exception as e:
         log.error("Error processing WhatsApp message", error=str(e))
